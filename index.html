@@ -192,6 +192,16 @@ label.check-row input{width:20px;height:20px;accent-color:var(--violet)}
 input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:3px;flex:none}
 .seg-ctl.tight{margin:6px 0 0}
 
+/* Day picker */
+.daynav{display:flex;align-items:center;gap:8px;margin:14px 0 0}
+.daynav>button{width:46px;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:1.4rem;flex:none}
+.daynav>button:disabled{opacity:.35;cursor:default}
+.dn-mid{flex:1;position:relative;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--surface);display:grid;place-items:center;font-weight:600}
+.dn-mid input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;border:0;padding:0;min-height:0}
+.past-bar{background:var(--caution-soft);border-radius:14px;padding:10px 14px;margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:.92rem}
+.stepper .count{width:46px;background:none;font-weight:700;font-size:1rem;border-left:1px solid var(--line)}
+.edit-form{flex-direction:column;align-items:stretch!important;gap:8px!important}
+
 /* Class notes */
 .note-sec{display:grid;gap:6px;margin-top:14px}
 .note-sec .sec-label{color:var(--ink);font-weight:600;font-size:.98rem}
@@ -560,6 +570,27 @@ function fmtDur(ms){
 function nowMinutes(){ const d = new Date(); return d.getHours()*60 + d.getMinutes(); }
 function toMinutes(hhmm){ const [h,m] = hhmm.split(':').map(Number); return h*60+m; }
 
+let viewKey = null;   // the day being viewed on Today and Log; null means today
+const activeKey = () => (viewKey && viewKey < todayKey()) ? viewKey : todayKey();
+const isPast = () => activeKey() !== todayKey();
+function dayLabel(k){
+  const t = todayKey(), y = new Date(); y.setDate(y.getDate()-1);
+  return k === t ? 'Today' : k === keyOf(y) ? 'Yesterday' : fmtDate(k, {weekday:'short', month:'short', day:'numeric'});
+}
+function dayNav(){
+  const k = activeKey();
+  return `<div class="daynav">
+      <button data-dnav="-1" aria-label="Previous day">‹</button>
+      <label class="dn-mid"><span>${dayLabel(k)}</span><input type="date" id="dn-pick" value="${k}" max="${todayKey()}" aria-label="Pick a day"></label>
+      <button data-dnav="1" aria-label="Next day" ${isPast() ? '' : 'disabled'}>›</button>
+    </div>
+    ${isPast() ? `<div class="past-bar"><span>Editing ${fmtDate(k, {weekday:'long', month:'short', day:'numeric'})}. Changes save to that day.</span><button class="linkish" data-dnav="today">Today</button></div>` : ''}`;
+}
+function tsFor(k){
+  if(k === todayKey()) return Date.now();
+  const d = parseKey(k), n = new Date(); d.setHours(n.getHours(), n.getMinutes()); return d.getTime();
+}
+
 function progress(task, k = todayKey()){
   return Math.min(1, (day(k).done[task.id] || 0) / Math.max(1, task.target));
 }
@@ -664,37 +695,37 @@ $('#toast-undo').addEventListener('click', () => {
 /* ==================================================================
    Actions
 ================================================================== */
-function bump(taskId, delta){
-  const d = day();
+function bump(taskId, delta, k = activeKey()){
+  const d = day(k);
   d.done[taskId] = Math.max(0, (d.done[taskId]||0) + delta);
 }
 function tapTask(id){
   const t = state.meta.tasks.find(x => x.id === id); if(!t) return;
-  const d = day(), cur = d.done[id] || 0;
+  const k = activeKey(), d = day(k), cur = d.done[id] || 0;
   d.done[id] = t.target <= 1 ? (cur ? 0 : 1) : cur + 1;
-  touchDay(); render({pop:id});
+  touchDay(k); render({pop:id});
   if(t.target <= 1 && !cur) toast(`${t.name} done`);
 }
 function addLog(item, minutes){
-  const d = day();
-  const entry = {id:uid(), ts:Date.now(), lib:item.id||null, kind:item.kind, name:item.name, r:item.r, cal:Number(item.cal)||0, caf:Number(item.caf)||0, min:minutes||0, tip:item.tip||''};
+  const k = activeKey(), d = day(k);
+  const entry = {id:uid(), ts:tsFor(k), lib:item.id||null, kind:item.kind, name:item.name, r:item.r, cal:Number(item.cal)||0, caf:Number(item.caf)||0, min:minutes||0, tip:item.tip||''};
   d.logs.push(entry);
   const linked = item.link || (item.kind === 'move' ? 'move' : null);
   const task = linked && state.meta.tasks.find(t => t.id === linked);
   let bumped = false;
   if(task){
     if(task.target <= 1){ if(!d.done[task.id]){ d.done[task.id] = 1; bumped = true; } }
-    else { bump(task.id, 1); bumped = true; }
+    else { bump(task.id, 1, k); bumped = true; }
   }
-  touchDay(); render();
-  let msg = `Logged ${item.name}`;
+  touchDay(k); render();
+  let msg = `Logged ${item.name}${k !== todayKey() ? ` on ${dayLabel(k)}` : ''}`;
   if(minutes) msg += `, ${minutes} min`;
   if(entry.cal) msg += `, ${entry.cal} cal`;
   if(bumped) msg += ` · counts toward ${task.name.toLowerCase()}`;
   toast(msg, () => {
     d.logs = d.logs.filter(l => l.id !== entry.id);
-    if(bumped) bump(task.id, -1);
-    touchDay();
+    if(bumped) bump(task.id, -1, k);
+    touchDay(k);
   });
 }
 function finishKicks(saveIt){
@@ -721,8 +752,8 @@ function pinGate(){
     <button class="btn" id="pin-go" type="button">Unlock</button>
   </div>`;
 }
-function urgentBanner(){
-  const u = day().urgent;
+function urgentBanner(k = todayKey()){
+  const u = day(k).urgent;
   if(!u.length) return '';
   const harm = u.includes('Thoughts of harming yourself or the baby');
   return `<div class="urgent" role="alert"><p><strong>You logged: ${esc(u.join(', '))}.</strong>
@@ -735,7 +766,7 @@ function ringSVG(){
   const C = 2*Math.PI*r, gap = n > 1 ? 10 : 0, seg = C/n - gap;
   let out = `<svg class="ring" viewBox="0 0 ${size} ${size}" role="img" aria-label="Today’s goals progress">`;
   tasks.forEach((t,i) => {
-    const p = progress(t), rot = -90 + (360/n)*i + (gap/2)/C*360;
+    const p = progress(t, activeKey()), rot = -90 + (360/n)*i + (gap/2)/C*360;
     const common = `cx="${c}" cy="${c}" r="${r}" fill="none" stroke-width="${sw}" stroke-linecap="round" transform="rotate(${rot} ${c} ${c})"`;
     out += `<circle class="seg-bg" ${common} stroke-dasharray="${seg} ${C}"/>`;
     if(p > 0) out += `<circle class="seg ${p>=1?'full':''}" ${common} stroke-dasharray="${seg*p} ${C}"/>`;
@@ -778,8 +809,8 @@ function viewTimeline(){
 
 function viewToday(){
   const preg = pregnancy();
-  const tasks = state.meta.tasks;
-  const doneCount = tasks.filter(t => progress(t) >= 1).length;
+  const tasks = state.meta.tasks, k = activeKey(), past = isPast();
+  const doneCount = tasks.filter(t => progress(t, k) >= 1).length;
   let center;
   if(preg && !preg.invalid){
     center = `<div class="wk">Week ${preg.week}</div>
@@ -787,32 +818,32 @@ function viewToday(){
   } else {
     center = `<div class="wk">Today</div><button class="linkish" data-goto="more" data-focus="dueDate">Add your due date</button>`;
   }
-  center += `<div class="done-line">${doneCount} of ${tasks.length} goals done</div>`;
+  center += `<div class="done-line">${doneCount} of ${tasks.length} goals done${past ? `<br><span class="muted small">${dayLabel(k)}</span>` : ''}</div>`;
 
   const nm = nowMinutes();
-  const open = tasks.filter(t => t.time && progress(t) < 1).sort((a,b) => toMinutes(a.time) - toMinutes(b.time));
+  const open = past ? [] : tasks.filter(t => t.time && progress(t) < 1).sort((a,b) => toMinutes(a.time) - toMinutes(b.time));
   const overdue = open.filter(t => toMinutes(t.time) <= nm);
   const next = open.find(t => toMinutes(t.time) > nm);
   let nextHTML = '';
   if(overdue.length) nextHTML = `<div class="next"><span aria-hidden="true">⏰</span><span><strong>${esc(overdue[0].name)}</strong> was planned for ${fmtTime(overdue[0].time)}${overdue.length>1?` (+${overdue.length-1} more)`:''}</span></div>`;
   else if(next) nextHTML = `<div class="next"><span aria-hidden="true">${esc(next.icon)}</span><span>Up next: <strong>${esc(next.name)}</strong> at ${fmtTime(next.time)}</span></div>`;
-  else if(doneCount === tasks.length && tasks.length) nextHTML = `<div class="next"><span aria-hidden="true">🌷</span><span><strong>Every goal done today.</strong> Rest easy.</span></div>`;
+  else if(!past && doneCount === tasks.length && tasks.length) nextHTML = `<div class="next"><span aria-hidden="true">🌷</span><span><strong>Every goal done today.</strong> Rest easy.</span></div>`;
 
   const appt = nextAppt();
   let apptHTML = '';
-  if(appt && (parseKey(appt.date) - parseKey(todayKey())) / 86400000 <= 14){
+  if(!past && appt && (parseKey(appt.date) - parseKey(todayKey())) / 86400000 <= 14){
     const qs = state.meta.questions.filter(q => !q.done).length;
     apptHTML = `<div class="next"><span aria-hidden="true">🩺</span><span><strong>${esc(appt.title)}</strong> ${appt.date === todayKey() ? 'today' : fmtDate(appt.date)}${appt.time ? ` at ${fmtTime(appt.time)}`:''}${qs ? `. ${qs} question${qs>1?'s':''} saved.`:''}</span></div>`;
   }
 
-  const cals = calsOn(todayKey()), target = calTarget();
+  const cals = calsOn(k), target = calTarget();
   const calHTML = `<div class="card mt"><div class="top"><h3>Calories</h3><button class="linkish" data-goto="log">Log food</button></div>
       <div class="meter"><i style="width:${Math.min(100, cals/target*100)}%"></i></div>
-      <p class="small muted">${num(cals)} of about ${num(target)} today</p></div>`;
+      <p class="small muted">${num(cals)} of about ${num(target)} ${past ? 'that day' : 'today'}</p></div>`;
 
   const tasksHTML = tasks.map(t => {
-    const v = day().done[t.id] || 0, full = v >= t.target;
-    const late = t.time && !full && toMinutes(t.time) <= nm;
+    const v = day(k).done[t.id] || 0, full = v >= t.target;
+    const late = !past && t.time && !full && toMinutes(t.time) <= nm;
     const meta = [
       t.target > 1 ? `${v} of ${t.target} ${esc(t.unit||'')}`.trim() : (full ? 'Done' : 'Tap when done'),
       t.time ? fmtTime(t.time) : ''
@@ -822,15 +853,16 @@ function viewToday(){
         <span class="check" data-check="${esc(t.id)}" aria-hidden="true">${full ? '✓' : esc(t.icon)}</span>
         <span><span class="t-name">${esc(t.name)}</span><span class="t-meta ${late?'late':''}">${meta}</span></span>
       </button>
-      ${t.target > 1 ? `<div class="stepper"><button data-act="dec" data-id="${esc(t.id)}" aria-label="Remove one ${esc(t.name)}">−</button><button data-act="inc" data-id="${esc(t.id)}" aria-label="Add one ${esc(t.name)}">+</button></div>` : ''}
+      ${t.target > 1 ? `<div class="stepper"><button data-act="dec" data-id="${esc(t.id)}" aria-label="Remove one ${esc(t.name)}">−</button><button class="count" data-act="set" data-id="${esc(t.id)}" aria-label="Set ${esc(t.name)} count">${v}</button><button data-act="inc" data-id="${esc(t.id)}" aria-label="Add one ${esc(t.name)}">+</button></div>` : ''}
     </div>`;
   }).join('');
 
   return `${pinGate()}<header class="top"><h1>Hi, ${esc(S().name || 'there')}</h1>
       <span class="date">${new Date().toLocaleDateString(undefined,{weekday:'long', month:'short', day:'numeric'})}</span></header>
-    ${urgentBanner()}
+    ${dayNav()}
+    ${urgentBanner(k)}
     <div class="ring-wrap">${ringSVG()}<div class="ring-center"><div>${center}</div></div></div>
-    ${nextHTML}${apptHTML}${todoHTML()}${calHTML}
+    ${nextHTML}${apptHTML}${past ? '' : todoHTML()}${calHTML}
     <h2>Daily goals</h2>
     <div class="tasks">${tasksHTML || `<div class="empty">No goals yet. Add some in More.</div>`}</div>`;
 }
@@ -850,7 +882,8 @@ function viewLog(){
       <button data-mode="move" aria-pressed="${logMode==='move'}">Movement</button>
       <button data-mode="feel" aria-pressed="${logMode==='feel'}">How I feel</button>
     </div>`;
-  const head = `${pinGate()}<header class="top"><h1>Log</h1><span class="date">${new Date().toLocaleDateString(undefined,{weekday:'long'})}</span></header>${tabs}`;
+  const k = activeKey(), past = isPast();
+  const head = `${pinGate()}<header class="top"><h1>Log</h1></header>${dayNav()}${tabs}`;
   if(logMode === 'feel') return head + viewFeel();
 
   const items = LIB.filter(i => i.kind === logMode);
@@ -865,15 +898,15 @@ function viewLog(){
     extra = chipGroup(favs, 'Your usuals', 'fav', 'fav');
   }
 
-  const logs = [...day().logs].filter(l => l.kind === logMode).sort((a,b) => b.ts - a.ts);
-  const total = calsOn(todayKey());
-  const logHTML = logs.length ? `<ul class="list">${logs.map(l => `<li>
+  const logs = [...day(k).logs].filter(l => l.kind === logMode).sort((a,b) => b.ts - a.ts);
+  const total = calsOn(k);
+  const logHTML = logs.length ? `<ul class="list">${logs.map(l => l.id === editingLogId ? editForm(l) : `<li>
       <span class="when">${fmtClock(l.ts)}</span>
       <button class="what" data-edit="${l.id}" aria-label="Edit ${esc(l.name)}">${esc(l.name)}${l.min ? `, ${l.min} min`:''}
-        ${l.kind==='eat' ? `<span>${l.cal ? `${num(l.cal)} cal`:'Tap to add calories'}${l.caf ? ` · ${l.caf} mg caffeine`:''}</span>`:''}</button>
+        <span>${l.kind==='eat' ? `${l.cal ? `${num(l.cal)} cal`:'No calories yet'}${l.caf ? ` · ${l.caf} mg caffeine`:''} · ` : ''}Tap to edit</span></button>
       <span class="badge ${l.r}">${RATING[l.kind]?.[l.r] || ''}</span>
       <button class="x" data-del="${l.id}" aria-label="Delete ${esc(l.name)}">×</button></li>`).join('')}</ul>`
-    : `<div class="empty">Nothing logged yet today. Tap anything above to add it.</div>`;
+    : `<div class="empty">Nothing logged ${past ? 'that day' : 'yet today'}. Tap anything above to add it.</div>`;
 
   return `${head}${extra}
     ${chipGroup(items.filter(i=>i.r==='good'), labels.good, 'good')}
@@ -893,22 +926,37 @@ function viewLog(){
       </div>
       ${logMode==='eat' ? `<div class="row"><input type="number" id="c-caf" min="0" inputmode="numeric" placeholder="Caffeine mg (optional)" aria-label="Caffeine in mg"></div>
       <label class="check-row"><input type="checkbox" id="c-fav">Save to my usuals</label>` : ''}
-      <button class="btn" id="c-add" type="button">Add to today</button>
+      <button class="btn" id="c-add" type="button">Add to ${past ? dayLabel(k) : 'today'}</button>
     </div>
-    <h2>${logMode==='eat' ? `Today, ${num(total)} cal` : 'Today’s movement'}</h2>
+    <h2>${logMode==='eat' ? `${dayLabel(k)}, ${num(total)} cal` : `${dayLabel(k)}’s movement`}</h2>
     ${logHTML}`;
 }
+let editingLogId = null;
+function editForm(l){
+  const t = new Date(l.ts), hhmm = `${pad(t.getHours())}:${pad(t.getMinutes())}`, labels = RATING[l.kind] || RATING.eat;
+  return `<li class="edit-form" data-editing="${l.id}">
+    <input type="text" id="e-name" value="${esc(l.name)}" aria-label="Name">
+    <div class="row">
+      <label class="field">Time<input type="time" id="e-time" value="${hhmm}"></label>
+      ${l.kind==='eat' ? `<label class="field">Calories<input type="number" id="e-cal" min="0" inputmode="numeric" value="${l.cal || ''}"></label>
+        <label class="field">Caffeine mg<input type="number" id="e-caf" min="0" inputmode="numeric" value="${l.caf || ''}"></label>`
+      : `<label class="field">Minutes<input type="number" id="e-min" min="1" inputmode="numeric" value="${l.min || ''}"></label>`}
+    </div>
+    <select id="e-r" aria-label="Rating">${['good','caution','avoid'].map(r => `<option value="${r}" ${l.r===r?'selected':''}>${labels[r]}</option>`).join('')}</select>
+    <div class="row"><button class="btn ghost" data-editcancel="1" type="button">Cancel</button><button class="btn" data-editsave="${l.id}" type="button">Save</button></div>
+  </li>`;
+}
 function viewFeel(){
-  const d = day();
+  const k = activeKey(), d = day(k);
   return `<h3>Mood</h3>
     <div class="moods mt">${MOODS.map(m => `<button class="mood" data-mood="${m.v}" aria-pressed="${d.mood===m.v}"><span aria-hidden="true">${m.e}</span>${m.l}</button>`).join('')}</div>
-    <div class="group"><div class="group-head">Symptoms today</div>
+    <div class="group"><div class="group-head">Symptoms ${isPast() ? 'that day' : 'today'}</div>
       <div class="chips">${SYMPTOMS.map(s => `<button class="chip" data-sym="${esc(s)}" aria-pressed="${d.symptoms.includes(s)}">${esc(s)}</button>`).join('')}</div></div>
     <div class="group"><div class="group-head"><span class="dot avoid"></span>Call your OB about these</div>
       <div class="chips">${URGENT.map(s => `<button class="chip avoid urg" data-urg="${esc(s)}" aria-pressed="${d.urgent.includes(s)}">${esc(s)}</button>`).join('')}</div></div>
-    ${urgentBanner()}
+    ${urgentBanner(k)}
     <h2>Notes</h2>
-    <textarea id="feel-note" placeholder="Anything worth remembering about today" aria-label="Notes">${esc(d.note || '')}</textarea>`;
+    <textarea id="feel-note" placeholder="Anything worth remembering about ${isPast() ? 'this day' : 'today'}" aria-label="Notes">${esc(d.note || '')}</textarea>`;
 }
 
 /* ==================================================================
@@ -1376,28 +1424,45 @@ $('#app').addEventListener('click', async e => {
     return;
   }
   if(ds.act === 'tap') return tapTask(ds.id);
-  if(ds.act === 'inc'){ bump(ds.id, 1); touchDay(); render({pop:ds.id}); return; }
-  if(ds.act === 'dec'){ bump(ds.id, -1); touchDay(); render(); return; }
+  if(ds.act === 'inc'){ bump(ds.id, 1); touchDay(activeKey()); render({pop:ds.id}); return; }
+  if(ds.act === 'dec'){ bump(ds.id, -1); touchDay(activeKey()); render(); return; }
+  if(ds.act === 'set'){
+    const t = state.meta.tasks.find(x => x.id === ds.id), d = day(activeKey());
+    const v = prompt(`${t.name}${t.unit ? ` (${t.unit})` : ''} for ${dayLabel(activeKey()).toLowerCase()}`, d.done[ds.id] || 0);
+    if(v !== null && v.trim() !== '' && !isNaN(Number(v))){ d.done[ds.id] = Math.max(0, Math.round(Number(v))); touchDay(activeKey()); render(); }
+    return;
+  }
+  if(ds.dnav){
+    const cur = parseKey(activeKey());
+    if(ds.dnav === 'today') viewKey = null;
+    else { cur.setDate(cur.getDate() + Number(ds.dnav)); viewKey = keyOf(cur) >= todayKey() ? null : keyOf(cur); }
+    editingLogId = null; render(); return;
+  }
+  if(ds.editcancel){ editingLogId = null; render(); return; }
+  if(ds.editsave){
+    const k = activeKey(), l = day(k).logs.find(x => x.id === ds.editsave); if(!l) return;
+    const name = val('e-name'); if(name) l.name = name;
+    const [h,m] = (val('e-time') || '12:00').split(':').map(Number), dt = parseKey(k); dt.setHours(h, m); l.ts = dt.getTime();
+    if(l.kind === 'eat'){ l.cal = Math.max(0, Math.round(Number(val('e-cal'))||0)); l.caf = Math.max(0, Math.round(Number(val('e-caf'))||0)); }
+    else { l.min = Math.max(0, Math.round(Number(val('e-min'))||0)); }
+    l.r = val('e-r') || l.r;
+    editingLogId = null; touchDay(k); render(); toast('Entry updated'); return;
+  }
   if(ds.mode){ logMode = ds.mode; render(); return; }
   if(ds.min){ moveMinutes = Number(ds.min); render(); return; }
   if(ds.log){ const item = LIB.find(i => i.id === ds.log); if(item) addLog(item, item.kind==='move' ? moveMinutes : 0); return; }
   if(ds.fav){ const f = state.meta.favorites.find(x => x.id === ds.fav); if(f) addLog({...f, kind:'eat', id:null}); return; }
   if(ds.del){
-    const d = day(), idx = d.logs.findIndex(l => l.id === ds.del);
-    if(idx > -1){ const [gone] = d.logs.splice(idx,1); touchDay(); render(); toast(`Removed ${gone.name}`, () => { d.logs.splice(idx,0,gone); touchDay(); }); }
+    const k = activeKey(), d = day(k), idx = d.logs.findIndex(l => l.id === ds.del);
+    if(idx > -1){ const [gone] = d.logs.splice(idx,1); touchDay(k); render(); toast(`Removed ${gone.name}`, () => { d.logs.splice(idx,0,gone); touchDay(k); }); }
     return;
   }
-  if(ds.edit){
-    const l = day().logs.find(x => x.id === ds.edit); if(!l || l.kind !== 'eat') return;
-    const v = prompt(`Calories for ${l.name}`, l.cal || '');
-    if(v !== null && v.trim() !== '' && !isNaN(Number(v))){ l.cal = Math.max(0, Math.round(Number(v))); touchDay(); render(); }
-    return;
-  }
-  if(ds.mood){ const d = day(); d.mood = d.mood === Number(ds.mood) ? 0 : Number(ds.mood); touchDay(); render(); return; }
+  if(ds.edit){ editingLogId = ds.edit; render(); document.getElementById('e-name')?.closest('li')?.scrollIntoView({block:'center'}); return; }
+  if(ds.mood){ const k = activeKey(), d = day(k); d.mood = d.mood === Number(ds.mood) ? 0 : Number(ds.mood); touchDay(k); render(); return; }
   if(ds.sym || ds.urg){
-    const d = day(), list = ds.sym ? d.symptoms : d.urgent, v = ds.sym || ds.urg;
+    const k = activeKey(), d = day(k), list = ds.sym ? d.symptoms : d.urgent, v = ds.sym || ds.urg;
     const i = list.indexOf(v); i > -1 ? list.splice(i,1) : list.push(v);
-    touchDay(); render(); return;
+    touchDay(k); render(); return;
   }
   if(ds.wdel){ const i = state.meta.weights.findIndex(w => w.id === ds.wdel); if(i>-1){ const [g] = state.meta.weights.splice(i,1); touchMeta(); render(); toast('Weight removed', () => { state.meta.weights.push(g); touchMeta(); }); } return; }
   if(ds.adel){ const i = state.meta.appts.findIndex(a => a.id === ds.adel); if(i>-1){ const [g] = state.meta.appts.splice(i,1); touchMeta(); render(); toast(`Removed ${g.title}`, () => { state.meta.appts.push(g); touchMeta(); }); } return; }
@@ -1557,6 +1622,10 @@ $('#app').addEventListener('focusout', e => {
   if(e.target.matches('[data-setting],[data-height]')) setTimeout(safeRender, 60);
 });
 
+$('#app').addEventListener('click', e => {
+  if(e.target.id === 'dn-pick' && typeof e.target.showPicker === 'function'){ try{ e.target.showPicker(); }catch(err){} }
+});
+
 $('#app').addEventListener('keydown', e => {
   if(e.key !== 'Enter') return;
   if(e.target.id === 'pin-in') document.getElementById('pin-go').click();
@@ -1577,7 +1646,8 @@ $('#app').addEventListener('change', e => {
     touchMeta(); return;
   }
   if(ds.qtoggle){ const q = state.meta.questions.find(x => x.id === ds.qtoggle); if(q){ q.done = el.checked; touchMeta(); render(); } return; }
-  if(el.id === 'feel-note'){ day().note = el.value; touchDay(); return; }
+  if(el.id === 'feel-note'){ const k = activeKey(); day(k).note = el.value; touchDay(k); return; }
+  if(el.id === 'dn-pick'){ const v = el.value; viewKey = v && v < todayKey() ? v : null; editingLogId = null; el.blur(); render(); return; }
   if(ds.f){
     const box = el.closest('.goal-edit'), t = state.meta.tasks[Number(box.dataset.idx)];
     if(!t) return;
@@ -1640,7 +1710,11 @@ setInterval(() => {
   if(ks && el) el.textContent = fmtDur(Date.now() - ks.start);
 }, 1000);
 setInterval(() => { if(!document.hidden && !pushing) pull(); }, 90000);
-document.addEventListener('visibilitychange', () => { if(document.hidden) flushNote(); else { pull(); checkReminders(); } });
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if(document.hidden){ flushNote(); hiddenAt = Date.now(); }
+  else { if(viewKey && Date.now() - hiddenAt > 30*60*1000){ viewKey = null; editingLogId = null; } pull(); checkReminders(); }
+});
 window.addEventListener('pagehide', flushNote);
 window.addEventListener('online', () => pull());
 
