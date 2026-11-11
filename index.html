@@ -192,6 +192,16 @@ label.check-row input{width:20px;height:20px;accent-color:var(--violet)}
 input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:3px;flex:none}
 .seg-ctl.tight{margin:6px 0 0}
 
+/* Contractions */
+.kick-btn.running{background:var(--ink);color:var(--bg)}
+.ct-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
+.ct-stats div{background:var(--surface-2);border-radius:12px;padding:10px 6px;text-align:center}
+.ct-stats b{display:block;font-family:var(--serif);font-weight:400;font-size:1.5rem;line-height:1.2}
+.ct-stats small{color:var(--ink-soft);font-size:.78rem}
+.ct-row .when{width:70px}
+.ct-row .when b{display:block;color:var(--ink);font-size:.9rem}
+.ct-live{font-variant-numeric:tabular-nums}
+
 /* Day picker */
 .daynav{display:flex;align-items:center;gap:8px;margin:14px 0 0}
 .daynav>button{width:46px;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:1.4rem;flex:none}
@@ -356,7 +366,7 @@ const MILESTONES = [
   {id:'carseat',    start:33, end:36, title:'Install the car seat', note:'Certified car seat technicians will check the install for free in many areas.'},
   {id:'meals',      start:34, end:38, title:'Stock the freezer with easy meals', note:''},
   {id:'gbs',        start:36, end:37, title:'Group B strep test', note:'A quick swab. If it’s positive, you get antibiotics during labor.'},
-  {id:'golist',     start:36, end:38, title:'Know when to call and when to go in', note:'Ask your OB about contraction timing, what to do if your water breaks, and plan the route to the hospital.'},
+  {id:'golist',     start:36, end:38, title:'Know when to call and when to go in', note:'Ask your OB about contraction timing, what to do if your water breaks, and plan the route to the hospital. The contraction timer is on the Body tab.'},
   {id:'flu',        start:0,  end:40, title:'Flu shot', note:'Safe in any trimester and recommended during flu season.', cond:'flu'}
 ];
 const CAT_LABEL = {under:'underweight', normal:'normal', over:'overweight', obese:'obese'};
@@ -435,15 +445,15 @@ const clone = o => JSON.parse(JSON.stringify(o));
 
 function freshMeta(){
   return {
-    settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:''},
-    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], updatedAt:0
+    settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:'', ldPhone:'', callRule:5},
+    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], updatedAt:0
   };
 }
 function normalizeMeta(m){
   const f = freshMeta();
   m = m && typeof m === 'object' ? m : {};
   return Object.assign(f, m, {settings:Object.assign(f.settings, m.settings || {})},
-    ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})));
+    ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes','contractions'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})));
 }
 function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
 function lsSet(k,v){ try{ localStorage.setItem(k,v); return true; }catch(e){ return false; } }
@@ -862,6 +872,7 @@ function viewToday(){
     ${dayNav()}
     ${urgentBanner(k)}
     <div class="ring-wrap">${ringSVG()}<div class="ring-center"><div>${center}</div></div></div>
+    ${!past && ctActive() ? `<div class="next"><span aria-hidden="true">⏱️</span><span style="flex:1"><strong>Timing contractions.</strong> ${(() => { const st = ctStats(ctSession()); return st.avgInt ? `About ${fmtMin(st.avgInt)} apart.` : ''; })()}</span><button class="linkish" data-goto="body" data-focus="contractions">Open</button></div>` : ''}
     ${nextHTML}${apptHTML}${past ? '' : todoHTML()}${calHTML}
     <h2>Daily goals</h2>
     <div class="tasks">${tasksHTML || `<div class="empty">No goals yet. Add some in More.</div>`}</div>`;
@@ -1012,7 +1023,9 @@ function viewBody(){
   const lastKicks = state.meta.kicks.slice(0,5);
   const longWait = ks && Date.now() - ks.start > 2*3600*1000 && ks.count < 10;
 
+  const ctFirst = ctActive() || (preg && !preg.invalid && preg.week >= 36);
   return `${pinGate()}<header class="top"><h1>Body</h1></header>
+    ${ctFirst ? viewContractions() : ''}
     <h2>Weight</h2>
     ${setup}
     <div class="card form ${needSetup?'mt':''}">
@@ -1032,7 +1045,80 @@ function viewBody(){
         <div class="row" style="width:100%"><button class="btn ghost" id="kick-cancel" type="button">Discard</button><button class="btn" id="kick-done" type="button">Save session</button></div>` : ''}
       ${longWait ? `<div class="urgent" role="alert"><p><strong>Fewer than 10 movements in 2 hours.</strong> Call your OB or labor and delivery now.</p></div>` : ''}
     </div>
-    ${lastKicks.length ? `<ul class="list mt">${lastKicks.map(k => `<li><span class="what">${new Date(k.start).toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric'})}, ${fmtClock(k.start)}<span>${k.count} movements in ${fmtDur(k.end-k.start)}</span></span></li>`).join('')}</ul>` : ''}`;
+    ${lastKicks.length ? `<ul class="list mt">${lastKicks.map(k => `<li><span class="what">${new Date(k.start).toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric'})}, ${fmtClock(k.start)}<span>${k.count} movements in ${fmtDur(k.end-k.start)}</span></span></li>`).join('')}</ul>` : ''}
+    ${ctFirst ? '' : viewContractions()}`;
+}
+
+/* ==================================================================
+   Contractions (interval = start of one to start of the next)
+================================================================== */
+const HOUR = 3600*1000;
+function ctSession(){
+  const list = [...state.meta.contractions].sort((a,b) => a.start - b.start);
+  if(!list.length) return [];
+  let i = list.length - 1;
+  while(i > 0 && list[i].start - list[i-1].start < 2*HOUR) i--;
+  return list.slice(i);
+}
+function ctActive(sess = ctSession()){
+  const last = sess[sess.length-1];
+  return !!last && (!last.end || Date.now() - last.start < 2*HOUR);
+}
+function ctStats(sess){
+  const now = Date.now();
+  const done = sess.filter(c => c.end);
+  const recent = done.filter(c => now - c.start <= HOUR);
+  const intervals = [];
+  for(let i=1; i<sess.length; i++) if(now - sess[i].start <= HOUR) intervals.push(sess[i].start - sess[i-1].start);
+  const avg = a => a.length ? a.reduce((x,y)=>x+y,0)/a.length : 0;
+  const avgInt = avg(intervals), avgDur = avg(recent.map(c => c.end - c.start));
+  const rule = Number(S().callRule) || 5;
+  const coversHour = sess.length && sess[0].start <= now - 55*60*1000;
+  const matches = recent.length >= 4 && intervals.length >= 3 && coversHour && avgInt <= rule*60*1000 + 15000 && avgDur >= 55*1000;
+  return {count:recent.length, avgInt, avgDur, rule, matches};
+}
+function fmtMin(ms){ const m = ms/60000; return m < 1 ? `${Math.round(ms/1000)} sec` : `${m < 10 ? m.toFixed(1) : Math.round(m)} min`; }
+function viewContractions(){
+  const sess = ctSession(), run = sess.find(c => !c.end), last = sess[sess.length-1];
+  const active = ctActive(sess), st = ctStats(sess), now = Date.now();
+  const phone = (S().ldPhone || '').trim();
+
+  const rows = [...sess].reverse().map((c, idx, arr) => {
+    const n = sess.length - idx, prev = sess[sess.length - idx - 2];
+    return `<li class="ct-row"><span class="when"><b>#${n}</b>${fmtClock(c.start)}</span>
+      <span class="what">${c.end ? `Lasted ${fmtDur(c.end - c.start)}` : 'In progress'}
+        <span>${prev ? `${fmtDur(c.start - prev.start)} after the last one started` : 'First of this session'}</span></span>
+      <button class="x" data-ctdel="${c.id}" aria-label="Delete contraction ${n}">×</button></li>`;
+  }).join('');
+
+  let status = '';
+  if(st.matches){
+    status = `<div class="urgent" role="alert"><p><strong>This matches the ${st.rule}-1-1 pattern:</strong> about ${fmtMin(st.avgInt)} apart, lasting about ${fmtMin(st.avgDur)}, for an hour.
+      Call your OB or labor and delivery now and follow the plan they gave you.</p></div>`;
+  } else if(st.avgInt){
+    status = `<p class="small muted">The usual guidance is to call when contractions are ${st.rule} minutes apart (start to start), last about 1 minute, and keep that pattern for 1 hour. Your OB’s instructions come first.</p>`;
+  }
+
+  return `<h2 id="contractions">Contraction timer</h2>
+    <div class="card kick">
+      ${!sess.length || !active ? `<p class="small muted">Tap when a contraction starts and again when it ends. The app times how long each one lasts and how far apart they are, from the start of one to the start of the next.</p>` : ''}
+      <button class="kick-btn ${run ? 'running' : ''}" id="ct-btn" type="button">
+        ${run ? `<b class="ct-live" id="ct-live">${fmtDur(now - run.start)}</b><span>Tap when it ends</span>` : `<b>${active ? sess.length + 1 : 1}</b><span>Tap when it starts</span>`}
+      </button>
+      ${!run && active && last ? `<div class="kick-time">Since the last one started: <span class="ct-live" id="ct-since">${fmtDur(now - last.start)}</span></div>` : ''}
+      ${active && st.avgInt ? `<div class="ct-stats">
+          <div><b>${fmtMin(st.avgInt)}</b><small>apart, start to start</small></div>
+          <div><b>${st.avgDur ? fmtMin(st.avgDur) : '–'}</b><small>average length</small></div>
+          <div><b>${st.count}</b><small>in the last hour</small></div>
+        </div>` : ''}
+      ${active ? status : ''}
+      ${phone ? `<a class="btn" href="tel:${esc(phone.replace(/[^0-9+]/g,''))}" style="width:100%;text-decoration:none">Call labor and delivery</a>`
+              : `<p class="small muted">Add the labor and delivery phone number in More to get a one-tap call button here.</p>`}
+      <p class="small muted">Call right away, whatever the timing, if your water breaks, there’s bleeding, the baby is moving less, or the pain is constant and severe.</p>
+    </div>
+    ${sess.length ? `<p class="sub">${active ? 'This session' : `Last session, ${new Date(sess[0].start).toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric'})}`}</p>
+      <ul class="list">${rows}</ul>
+      <button class="btn ghost mt" data-ctclear="1" type="button" style="width:100%">Clear contraction history</button>` : ''}`;
 }
 
 /* ==================================================================
@@ -1345,6 +1431,9 @@ function viewMore(){
       <label class="field">Weight before pregnancy (lb)<input type="number" inputmode="decimal" data-setting="preWeight" value="${esc(S().preWeight)}"></label>
       <label class="field">Daily calories before pregnancy<input type="number" inputmode="numeric" data-setting="baseCal" value="${esc(S().baseCal)}"></label>
       <p class="small muted">The app adds about 340 a day in the second trimester and 450 in the third. Current target: ${num(calTarget())}.</p>
+      <label class="field">Labor and delivery phone<input type="tel" data-setting="ldPhone" value="${esc(S().ldPhone || '')}" placeholder="From your hospital or OB"></label>
+      <label class="field">When to call about contractions
+        <select data-setting="callRule">${[5,4,3].map(n => `<option value="${n}" ${Number(S().callRule||5)===n?'selected':''}>${n}-1-1: ${n} min apart, 1 min long, for 1 hour</option>`).join('')}</select></label>
       <label class="field">Or use the target from your OB<input type="number" inputmode="numeric" data-setting="calOverride" value="${esc(S().calOverride)}" placeholder="Leave blank to use the estimate"></label>
     </div>
 
@@ -1511,6 +1600,12 @@ $('#app').addEventListener('click', async e => {
   if(ds.looktext){ look.text = ds.looktext; saveLook(); render(); return; }
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
+  if(ds.ctdel){
+    const i = state.meta.contractions.findIndex(c => c.id === ds.ctdel);
+    if(i > -1){ const [g] = state.meta.contractions.splice(i,1); touchMeta(); render(); toast('Contraction removed', () => { state.meta.contractions.push(g); touchMeta(); }); }
+    return;
+  }
+  if(ds.ctclear){ if(confirm('Clear all timed contractions from every phone?')){ state.meta.contractions = []; touchMeta(); render(); } return; }
   if(ds.msalllate){
     const late = (milestones() || []).filter(m => m.status === 'late'), tk = todayKey();
     late.forEach(m => state.meta.msDone[m.id] = tk);
@@ -1553,6 +1648,17 @@ $('#app').addEventListener('click', async e => {
       else state.meta.kickSession.count++;
       if(navigator.vibrate) navigator.vibrate(15);
       if(state.meta.kickSession.count >= 10) return finishKicks(true);
+      touchMeta(); render(); return;
+    }
+    case 'ct-btn': {
+      const sess = ctSession(), run = sess.find(c => !c.end);
+      if(run) run.end = Date.now();
+      else {
+        if(!ctActive(sess)) state.meta.contractions = state.meta.contractions.filter(c => c.end);   // drop any stray unfinished one
+        state.meta.contractions.push({id:uid(), start:Date.now(), end:null});
+        state.meta.contractions = state.meta.contractions.slice(-300);
+      }
+      if(navigator.vibrate) navigator.vibrate(run ? [20,60,20] : 30);
       touchMeta(); render(); return;
     }
     case 'kick-done': return finishKicks(true);
@@ -1635,7 +1741,7 @@ $('#app').addEventListener('keydown', e => {
 $('#app').addEventListener('change', e => {
   const el = e.target, ds = el.dataset;
   if(ds.setting){
-    S()[ds.setting] = ['preWeight','baseCal','calOverride'].includes(ds.setting) ? (el.value === '' ? '' : Number(el.value)) : el.value.trim();
+    S()[ds.setting] = ['preWeight','baseCal','calOverride','callRule'].includes(ds.setting) ? (el.value === '' ? '' : Number(el.value)) : el.value.trim();
     touchMeta();
     return;
   }
@@ -1703,13 +1809,24 @@ let lastDay = todayKey();
 setInterval(() => {
   if(todayKey() !== lastDay){ lastDay = todayKey(); safeRender(); }
   checkReminders();
-  if(tab === 'today') safeRender();
+  if(tab === 'today' || (tab === 'body' && ctActive())) safeRender();
 }, 60000);
 setInterval(() => {
   const ks = state.meta.kickSession, el = document.getElementById('kick-elapsed');
   if(ks && el) el.textContent = fmtDur(Date.now() - ks.start);
+  const live = document.getElementById('ct-live'), since = document.getElementById('ct-since');
+  if(live || since){
+    const sess = ctSession(), run = sess.find(c => !c.end), last = sess[sess.length-1];
+    if(live && run) live.textContent = fmtDur(Date.now() - run.start);
+    if(since && last) since.textContent = fmtDur(Date.now() - last.start);
+  }
 }, 1000);
-setInterval(() => { if(!document.hidden && !pushing) pull(); }, 90000);
+let syncTick = 0;
+setInterval(() => {
+  syncTick++;
+  if(document.hidden || pushing) return;
+  if(ctActive() || syncTick % 6 === 0) pull();
+}, 15000);
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if(document.hidden){ flushNote(); hiddenAt = Date.now(); }
