@@ -202,6 +202,32 @@ input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-rad
 .ct-row .when b{display:block;color:var(--ink);font-size:.9rem}
 .ct-live{font-variant-numeric:tabular-nums}
 
+/* Guides */
+.guide-card{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px}
+.guide-card .gi{font-size:1.6rem;width:44px;height:44px;border-radius:12px;background:var(--violet-soft);display:grid;place-items:center;flex:none}
+.guide-card b{display:block;font-weight:600}
+.guide-card span span{font-size:.85rem;color:var(--ink-soft)}
+details.gsec{background:var(--surface);border:1px solid var(--line);border-radius:16px;margin-top:10px;overflow:hidden}
+details.gsec>summary{list-style:none;cursor:pointer;padding:14px 16px;display:flex;gap:10px;align-items:center;font-weight:600}
+details.gsec>summary::-webkit-details-marker{display:none}
+details.gsec>summary::after{content:'›';margin-left:auto;font-size:1.4rem;color:var(--ink-soft);transition:transform .2s}
+details.gsec[open]>summary::after{transform:rotate(90deg)}
+details.gsec>summary small{display:block;font-weight:400;color:var(--ink-soft);font-size:.85rem}
+.gbody{padding:0 16px 16px}
+.gstep{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:12px 0}
+.gstep .num{flex:none;width:30px;height:30px;border-radius:50%;background:var(--violet-soft);color:var(--violet);display:grid;place-items:center;font-weight:700;font-size:.9rem}
+.gstep.on .num{background:var(--good);color:#fff}
+.gstep.on b,.gstep.on p{opacity:.55}
+.gstep b{display:block;font-weight:600}
+.gstep p{font-size:.92rem;color:var(--ink-soft);margin-top:2px}
+.prod{border-top:1px solid var(--line);padding:12px 0}
+.prod b{display:block;font-weight:600}
+.prod .cat{font-size:.75rem;font-weight:600;color:var(--violet);text-transform:uppercase;letter-spacing:.04em}
+.prod dl{margin:6px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:.9rem}
+.prod dt{color:var(--ink-soft);font-weight:600}
+.prod dd{margin:0}
+.prod.flag{background:var(--avoid-soft);margin:0 -16px;padding:12px 16px}
+
 /* Rule checklist */
 .rule{width:100%;display:grid;gap:8px;text-align:left}
 .rule-item{display:flex;gap:10px;align-items:center;background:var(--surface-2);border-radius:12px;padding:10px 12px}
@@ -279,6 +305,7 @@ nav button[aria-current="page"]{color:var(--violet)}
 
 <div class="toast" id="toast" role="status"><span id="toast-msg"></span><button id="toast-undo" hidden>Undo</button></div>
 
+<script src="guides.js"></script>
 <script>
 /* ==================================================================
    Reference data
@@ -1384,7 +1411,45 @@ function viewCombined(tplKey){
     ${notes.length ? `<button class="btn ghost mt" data-combocopy="${tplKey}" type="button" style="width:100%">Copy all</button>` : ''}`;
 }
 
+/* ==================================================================
+   Guides (content lives in guides.js)
+================================================================== */
+let openGuide = null;
+const GUIDE_LIST = () => Array.isArray(window.GUIDES) ? window.GUIDES : [];
+function viewGuidesList(){
+  const gs = GUIDE_LIST();
+  if(!gs.length) return '';
+  return `<h2 id="guides">Guides</h2><div class="stack">${gs.map(g => `<button class="guide-card" data-guide="${esc(g.id)}">
+      <span class="gi" aria-hidden="true">${esc(g.icon || '📘')}</span><span><b>${esc(g.title)}</b><span>${esc(g.subtitle || '')}</span></span></button>`).join('')}</div>`;
+}
+function viewGuide(g){
+  const sec = (x, i) => {
+    if(x.kind === 'note') return `<div class="note ${x.tone === 'flag' ? 'flag' : 'info'} mt"><span class="ic" aria-hidden="true">${x.tone === 'flag' ? '⚠️' : 'ℹ️'}</span><p><b>${esc(x.title)}.</b> ${esc(x.text)}</p></div>`;
+    let body = '';
+    if(x.kind === 'products'){
+      body = `<input type="search" class="gsearch" data-gsearch="${i}" placeholder="Search products, e.g. rash, fever, pump" aria-label="Search products" style="margin-bottom:6px">
+        ${x.items.map(p => `<div class="prod ${p.flag ? 'flag' : ''}" data-ptext="${esc((p.cat+' '+p.name+' '+p.when+' '+p.what+' '+p.how).toLowerCase())}">
+          <span class="cat">${esc(p.cat)}</span><b>${esc(p.name)}</b>
+          <dl><dt>When</dt><dd>${esc(p.when)}</dd><dt>What</dt><dd>${esc(p.what)}</dd><dt>How</dt><dd>${esc(p.how)}</dd></dl></div>`).join('')}`;
+    } else {
+      body = `${x.steps.map(([t, d], j) => `<button class="gstep" data-gstep="1" aria-pressed="false"><span class="num">${j+1}</span><span><b>${esc(t)}</b>${d ? `<p>${esc(d)}</p>` : ''}</span></button>`).join('')}
+        <button class="linkish" data-greset="1" type="button" style="margin-top:6px">Clear checkmarks</button>`;
+    }
+    return `<details class="gsec"><summary><span>${esc(x.title)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${x.kind === 'products' ? `<small>${x.items.length} products</small>` : ''}</span></summary><div class="gbody">${body}</div></details>`;
+  };
+  return `<header class="top"><button class="linkish" data-guideback="1">‹ More</button></header>
+    <h1 class="mt">${esc(g.title)}</h1>
+    <p class="small muted mt">${esc(g.subtitle || '')}. Tap a step to check it off as you go.</p>
+    ${g.sections.map(sec).join('')}
+    <p class="disclaimer">Your own care plan. Your pediatrician’s and OB’s instructions come first, and follow each product’s label.</p>`;
+}
+
 function viewMore(){
+  if(openGuide){
+    const g = GUIDE_LIST().find(x => x.id === openGuide);
+    if(g) return pinGate() + viewGuide(g);
+    openGuide = null;
+  }
   if(combinedTpl) return pinGate() + viewCombined(combinedTpl);
   if(openNoteId){
     const n = findNote(openNoteId);
@@ -1428,6 +1493,7 @@ function viewMore(){
     </div>`).join('');
 
   return `${pinGate()}<header class="top"><h1>More</h1></header>
+    ${viewGuidesList()}
     ${viewNotesList()}
     ${viewTimeline()}
 
@@ -1591,6 +1657,10 @@ $('#app').addEventListener('click', async e => {
     if(done[ds.ms]) delete done[ds.ms]; else done[ds.ms] = todayKey();
     touchMeta(); render(); return;
   }
+  if(ds.guide){ openGuide = ds.guide; render(); window.scrollTo(0,0); return; }
+  if(ds.guideback){ openGuide = null; render(); document.getElementById('guides')?.scrollIntoView({block:'start'}); return; }
+  if(ds.gstep){ const on = el.classList.toggle('on'); el.setAttribute('aria-pressed', on); return; }
+  if(ds.greset){ el.closest('.gbody').querySelectorAll('.gstep.on').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-pressed','false'); }); return; }
   if(ds.newnote){
     const tpl = ds.newnote, label = NOTE_TEMPLATES[tpl].label;
     const same = state.meta.classNotes.filter(n => n.template === tpl).sort((a,b) => b.createdAt - a.createdAt);
@@ -1737,6 +1807,11 @@ $('#app').addEventListener('click', async e => {
 });
 
 $('#app').addEventListener('input', e => {
+  if(e.target.dataset.gsearch !== undefined){
+    const q = e.target.value.trim().toLowerCase();
+    e.target.closest('.gbody').querySelectorAll('.prod').forEach(p => p.style.display = !q || p.dataset.ptext.includes(q) ? '' : 'none');
+    return;
+  }
   const nf = e.target.dataset.nf;
   if(nf && openNoteId){
     const n = findNote(openNoteId);
