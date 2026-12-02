@@ -202,6 +202,18 @@ input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-rad
 .ct-row .when b{display:block;color:var(--ink);font-size:.9rem}
 .ct-live{font-variant-numeric:tabular-nums}
 
+/* Rule checklist */
+.rule{width:100%;display:grid;gap:8px;text-align:left}
+.rule-item{display:flex;gap:10px;align-items:center;background:var(--surface-2);border-radius:12px;padding:10px 12px}
+.rule-item .tick{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:.85rem;border:2px solid var(--line);color:var(--ink-soft)}
+.rule-item.met .tick{background:var(--good);border-color:var(--good);color:#fff}
+.rule-item div{flex:1;min-width:0}
+.rule-item b{display:block;font-weight:600}
+.rule-item small{color:var(--ink-soft)}
+.rule-bar{height:6px;background:var(--line);border-radius:999px;overflow:hidden;margin-top:6px}
+.rule-bar i{display:block;height:100%;background:var(--violet)}
+.rule-item.met .rule-bar i{background:var(--good)}
+
 /* Day picker */
 .daynav{display:flex;align-items:center;gap:8px;margin:14px 0 0}
 .daynav>button{width:46px;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:1.4rem;flex:none}
@@ -1075,7 +1087,10 @@ function ctStats(sess){
   const rule = Number(S().callRule) || 5;
   const coversHour = sess.length && sess[0].start <= now - 55*60*1000;
   const matches = recent.length >= 4 && intervals.length >= 3 && coversHour && avgInt <= rule*60*1000 + 15000 && avgDur >= 55*1000;
-  return {count:recent.length, avgInt, avgDur, rule, matches};
+  const spanMs = sess.length ? now - sess[0].start : 0;
+  const metApart = intervals.length >= 3 && avgInt <= rule*60*1000 + 15000;
+  const metLong = recent.length >= 3 && avgDur >= 55*1000;
+  return {count:recent.length, avgInt, avgDur, rule, matches, spanMs, metApart, metLong, metHour: !!coversHour};
 }
 function fmtMin(ms){ const m = ms/60000; return m < 1 ? `${Math.round(ms/1000)} sec` : `${m < 10 ? m.toFixed(1) : Math.round(m)} min`; }
 function viewContractions(){
@@ -1091,6 +1106,18 @@ function viewContractions(){
       <button class="x" data-ctdel="${c.id}" aria-label="Delete contraction ${n}">×</button></li>`;
   }).join('');
 
+  const ruleSwitch = `<div class="seg-ctl tight" role="group" aria-label="Which rule your OB gave you" style="width:100%">
+      ${[5,4].map(n => `<button data-ctrule="${n}" aria-pressed="${st.rule===n}">${n}-1-1</button>`).join('')}</div>`;
+  const item = (met, title, now, pct) => `<div class="rule-item ${met?'met':''}"><span class="tick">${met?'✓':''}</span>
+      <div><b>${title}</b><small>${now}</small><div class="rule-bar"><i style="width:${Math.max(0,Math.min(100,pct))}%"></i></div></div></div>`;
+  const checklist = `<div class="rule">
+      ${item(st.metApart, `${st.rule} minutes apart or closer`, st.avgInt ? `Now about ${fmtMin(st.avgInt)} apart, start to start` : 'Needs a few contractions to measure',
+        st.avgInt ? (st.rule*60000) / st.avgInt * 100 : 0)}
+      ${item(st.metLong, 'Each lasting about 1 minute', st.avgDur ? `Now averaging ${fmtMin(st.avgDur)}` : 'Tap when each one ends to measure',
+        st.avgDur / 60000 * 100)}
+      ${item(st.metHour, 'Keeping that pattern for 1 hour', st.spanMs ? `Timing for ${fmtDur(st.spanMs)} so far` : 'Starts with the first contraction',
+        st.spanMs / HOUR * 100)}
+    </div>`;
   let status = '';
   if(st.matches){
     status = `<div class="urgent" role="alert"><p><strong>This matches the ${st.rule}-1-1 pattern:</strong> about ${fmtMin(st.avgInt)} apart, lasting about ${fmtMin(st.avgDur)}, for an hour.
@@ -1111,6 +1138,8 @@ function viewContractions(){
           <div><b>${st.avgDur ? fmtMin(st.avgDur) : '–'}</b><small>average length</small></div>
           <div><b>${st.count}</b><small>in the last hour</small></div>
         </div>` : ''}
+      ${ruleSwitch}
+      ${active && sess.length ? checklist : ''}
       ${active ? status : ''}
       ${phone ? `<a class="btn" href="tel:${esc(phone.replace(/[^0-9+]/g,''))}" style="width:100%;text-decoration:none">Call labor and delivery</a>`
               : `<p class="small muted">Add the labor and delivery phone number in More to get a one-tap call button here.</p>`}
@@ -1600,6 +1629,7 @@ $('#app').addEventListener('click', async e => {
   if(ds.looktext){ look.text = ds.looktext; saveLook(); render(); return; }
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
+  if(ds.ctrule){ S().callRule = Number(ds.ctrule); touchMeta(); render(); toast(`Watching for ${ds.ctrule}-1-1`); return; }
   if(ds.ctdel){
     const i = state.meta.contractions.findIndex(c => c.id === ds.ctdel);
     if(i > -1){ const [g] = state.meta.contractions.splice(i,1); touchMeta(); render(); toast('Contraction removed', () => { state.meta.contractions.push(g); touchMeta(); }); }
