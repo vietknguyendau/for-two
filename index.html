@@ -936,7 +936,7 @@ function viewToday(){
     ${urgentBanner(k)}
     <div class="ring-wrap">${ringSVG()}<div class="ring-center"><div>${center}</div></div></div>
     ${!past && ctActive() ? `<div class="next"><span aria-hidden="true">⏱️</span><span style="flex:1"><strong>Timing contractions.</strong> ${(() => { const st = ctStats(ctSession()); return st.avgInt ? `About ${fmtMin(st.avgInt)} apart.` : ''; })()}</span><button class="linkish" data-goto="body" data-focus="contractions">Open</button></div>` : ''}
-    ${nextHTML}${apptHTML}${past ? '' : hospCard() + todoHTML()}${calHTML}
+    ${nextHTML}${apptHTML}${past ? '' : insCard() + hospCard() + todoHTML()}${calHTML}
     <h2>Daily goals</h2>
     <div class="tasks">${tasksHTML || `<div class="empty">No goals yet. Add some in More.</div>`}</div>`;
 }
@@ -1479,6 +1479,17 @@ function hospProgress(){
   const ids = HOSP().checklist.flatMap(g => g.items.map(([id]) => `c:${g.id}:${id}`)).concat(H().custom.map(c => `x:${c.id}`));
   return {done: ids.filter(k => H().done[k]).length, total: ids.length};
 }
+function insDeadline(){
+  const b = H().info.birthDate; if(!b) return null;
+  const d = parseKey(b); d.setDate(d.getDate() + 30); return d;
+}
+function insCard(){
+  const dl = insDeadline();
+  if(!dl || H().done['p:wk1:0']) return '';
+  const left = Math.round((dl - parseKey(todayKey())) / 86400000);
+  if(left < -14) return '';
+  return `<div class="${left <= 7 ? 'urgent' : 'next'}" style="display:flex;gap:10px;align-items:center"><span aria-hidden="true">🩺</span><span style="flex:1"><strong>Add Xander to health insurance</strong> by ${dl.toLocaleDateString(undefined,{month:'short', day:'numeric'})}${left >= 0 ? ` (${left} day${left===1?'':'s'} left)` : ' (deadline passed, call HR today)'}</span><button class="linkish" data-hosp="paper">Open</button></div>`;
+}
 function hospCard(){
   const p = pregnancy(), pr = hospProgress();
   if(!p || p.invalid || p.week < 32 || pr.done >= pr.total) return '';
@@ -1540,8 +1551,21 @@ function viewHospital(){
   }
 
   if(hospTab === 'paper'){
-    return head + HOSP().paperwork.map(g => `<div class="card mt"><h3>${esc(g.title)}</h3><div class="mt">
-        ${g.steps.map(([t, d], i) => box(`p:${g.id}:${i}`, t, d)).join('')}</div></div>`).join('')
+    const info = H().info, dl = insDeadline();
+    const f = (k, label, ph, type='text') => `<label class="field">${label}<input type="${type}" data-hinfo="${k}" value="${esc(info[k] || '')}" placeholder="${esc(ph)}"></label>`;
+    const quick = `<div class="card form">
+        <h3>Quick-fill (keep handy at discharge)</h3>
+        ${f('birthDate','Xander’s birth date','', 'date')}
+        <p class="small"><b>Insurance deadline:</b> ${dl ? `${dl.toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric', year:'numeric'})} (birth date + 30 days)` : '<span class="muted">Add the birth date to calculate it</span>'}</p>
+        ${f('pedVisit','First pediatrician visit','', 'datetime-local')}
+        <div class="row">${f('billingPhone','Hospital billing phone','', 'tel')}${f('himPhone','HIM / records phone','', 'tel')}</div>
+        ${f('vitalOffice','Vital records office','e.g. Hennepin County service center')}
+      </div>`;
+    return head + quick + HOSP().paperwork.map(g => {
+        const done = g.steps.filter((_, i) => H().done[`p:${g.id}:${i}`]).length;
+        return `<div class="card mt"><div class="hgroup-head"><h3>${esc(g.title)}</h3><small>${done} of ${g.steps.length}</small></div>
+        ${g.when ? `<p class="small muted">${esc(g.when)}</p>` : ''}<div class="mt">
+        ${g.steps.map(([t, d], i) => box(`p:${g.id}:${i}`, t, d)).join('')}</div></div>`; }).join('')
       + `<p class="disclaimer">Fees and steps are from the Minnesota Department of Health and Hennepin County as of December 2026. Confirm with the county office before you go.</p>`;
   }
 

@@ -90,28 +90,38 @@ window.HOSPITAL = {
     ]}
   ],
 
-  /* ---------------- After birth: paperwork ---------------- */
+  /* ---------------- Paperwork timeline ----------------
+     Based on "Hospital & Postpartum Admin Checklist v3", with Minnesota details added. */
   paperwork: [
-    {id:'worksheet', title:'Birth record worksheet (in the hospital)', steps:[
-      ['Fill it out together, slowly','Someone from the hospital brings the Minnesota “Worksheet for creating your child’s birth record.” It becomes the official record, so check every letter of Xander’s name, both your names and dates of birth.'],
-      ['Check “Yes” to request his Social Security number','You’ll need both your SSNs. The card is mailed to you, usually about 2–4 weeks later.'],
-      ['Married, so Viet is on the record automatically','No Recognition of Parentage form is needed for married parents.'],
-      ['Take a photo of the worksheet before you hand it in','That way you can compare it to the certificate later.']
+    {id:'before', title:'Before the hospital: pack the birth folder', when:'Weeks 35–36', steps:[
+      ['Photo IDs and insurance cards','Driver’s licenses or IDs for both parents, and physical and digital copies of the insurance cards.'],
+      ['Pre-registration and birth preferences','The pre-admission confirmation, OB or midwife contact info, and the 1-page birth preferences sheet (Preferences tab → Copy).'],
+      ['Pediatrician contact info','Clinic name, phone number and chosen doctor’s name for the hospital intake forms. Save them on the Preferences tab.'],
+      ['Short-term disability and FMLA paperwork','Any employer leave forms that need an attending provider’s signature before discharge.'],
+      ['An empty plastic folder or accordion file','A dedicated sleeve to keep every discharge and newborn record safe on the way home.']
     ]},
-    {id:'certs', title:'Christina’s 3 birth certificates', steps:[
-      ['They aren’t handed out at the hospital','In Minnesota the hospital registers the birth within 5 days. You order certified copies yourself afterward.'],
-      ['Order all 3 at the same time','$26 for the first and $19 for each extra copy ordered together: $64 for three. Ordering separately later costs $26 each.'],
-      ['Fastest: in person in Hennepin County','After the birth is registered (about a week), a parent can go to a Hennepin County service center with photo ID and payment. Most copies are printed while you wait. Any Minnesota county office works too.'],
-      ['Or by mail','The county mails a “parent notice” showing what’s on the record. Check it for errors, and you can order certificates with that form. MDH also takes mail and fax orders.'],
-      ['Check the first one before using it','Corrections later take paperwork and fees.']
+    {id:'hospital', title:'At the hospital: before and during discharge', when:'Birth to discharge', steps:[
+      ['Birth record worksheet and SSN','Fill out the Minnesota “Worksheet for creating your child’s birth record” together, slowly. Check every letter of Xander’s name and your names and dates of birth. Check “Yes” to request his Social Security number (you’ll need both your SSNs). Married, so Viet is on the record automatically. Take a photo of the worksheet before handing it in.'],
+      ['Newborn medical and vaccine records','Ask for his official discharge summary, hearing and metabolic (heel stick) screening results, and immunization record with the hepatitis B lot number and date.'],
+      ['Hospital proof of birth or crib card','Ask for an official proof-of-birth letter or discharge paper. You can use it right away to start insurance enrollment.'],
+      ['Book the first pediatrician visit','Call from the hospital, or right at discharge, for his 48–72 hour newborn weight check. Save the date in Quick-fill above.'],
+      ['Leave forms signed','Get any FMLA, short-term disability or paid leave forms signed by the OB or hospital team before you leave.']
     ]},
-    {id:'after', title:'First 30 days', steps:[
-      ['Add Xander to health insurance','Most plans require it within 30 days of birth (some allow 60). Call RealPage benefits or HR in the first week. Coverage then dates back to the birth.'],
-      ['Minnesota Paid Leave','Each of you can take up to 12 weeks of bonding leave in the first year. Christina can also take medical leave for recovery, up to 20 weeks combined. Apply at paidleave.mn.gov (up to 60 days before leave starts) and tell your employers. Your employer may run an equivalent private plan instead.'],
-      ['Pediatrician visit','Usually 1–3 days after discharge. Book it before you leave the hospital.'],
-      ['Christina’s postpartum visit','A check-in within 3 weeks and a full visit by 12 weeks. Book it.'],
-      ['Ask for an itemized bill','Before paying anything, request the itemized hospital bill and compare it with the insurance explanation of benefits.'],
-      ['Keep the certificates safe','One for the passport or ID paperwork, one for insurance or leave if asked, one in a fireproof spot.']
+    {id:'wk1', title:'Weeks 1–2: immediate admin', when:'Weeks 1–2', steps:[
+      ['Add Xander to health insurance (strict 30-day window)','Tell RealPage HR or the insurer in the first 1–2 weeks. Employer plans have a 30-day HIPAA deadline (60 days for ACA plans). Send the hospital proof of birth now and the SSN later; coverage dates back to birth.'],
+      ['48–72 hour pediatrician checkup','Bring the hospital discharge summary and newborn immunization record so the clinic adds them to his permanent chart.'],
+      ['Leave and disability claims','Upload the signed hospital forms to your employer’s leave administrator or paidleave.mn.gov. Each of you can take up to 12 weeks of bonding leave in the first year; Christina can also take medical leave for recovery, up to 20 weeks combined. Your employer may use an equivalent private plan instead.']
+    ]},
+    {id:'wk2', title:'Weeks 2–6: vital records, medical records and billing', when:'Weeks 2–6', steps:[
+      ['Order 3 certified birth certificates','In Minnesota the hospital registers the birth within 5 days, and you order copies yourself. Order all 3 at the same time: $26 for the first and $19 for each extra, $64 total (ordered separately later, each is $26). Fastest is in person at a Hennepin County service center with photo ID; most copies print while you wait. Or use the parent notice the county mails you, which also lets you check the record for errors. One certificate goes with the passport application.'],
+      ['Watch for his Social Security card','Usually arrives in 2–6 weeks. When it does, add his SSN to your HR and insurance portals.'],
+      ['Request complete L&D and newborn medical records (HIPAA)','Wait 2–4 weeks for charts to finalize, then send two requests to Health Information Management (HIM) for electronic copies. Christina’s chart: continuous fetal monitoring (EFM) strips, nursing flowsheets, anesthesia and operative notes, placenta pathology report. Xander’s chart: delivery summary and Apgar scores, umbilical cord blood gas labs, nursery or NICU flowsheets.'],
+      ['Itemized hospital bills','After the insurance Explanation of Benefits (EOB) arrives, call hospital billing or check the portal for a “fully itemized statement with CPT/HCPCS codes.” Check it for duplicate charges before paying.'],
+      ['Christina’s postpartum visits','A check-in within 3 weeks and a full visit by 12 weeks.']
+    ]},
+    {id:'passport', title:'Months 2–10: infant U.S. passport', when:'Before his first birthday', steps:[
+      ['Gather passport documents','Form DS-11, 1 certified birth certificate, a passport photo, and valid photo IDs (plus photocopies) for both parents.'],
+      ['Book an in-person acceptance appointment','A post office or passport acceptance facility. Both parents and the baby must appear in person. A child’s passport is valid for 5 years.']
     ]}
   ],
 
