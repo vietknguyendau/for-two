@@ -202,6 +202,24 @@ input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-rad
 .ct-row .when b{display:block;color:var(--ink);font-size:.9rem}
 .ct-live{font-variant-numeric:tabular-nums}
 
+/* Hospital */
+.hcheck{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:12px 0}
+.hcheck:first-child{border-top:0}
+.hcheck .box{flex:none;width:26px;height:26px;border-radius:8px;border:2px solid var(--violet);display:grid;place-items:center;color:#fff;font-weight:700;font-size:.85rem}
+.hcheck.on .box{background:var(--good);border-color:var(--good)}
+.hcheck.on b{text-decoration:line-through;color:var(--ink-soft)}
+.hcheck b{display:block;font-weight:600}
+.hcheck small{display:block;color:var(--ink-soft);font-size:.86rem;margin-top:2px}
+.hrow{display:flex;align-items:center;border-top:1px solid var(--line)}
+.hrow .hcheck{border-top:0;flex:1}
+.pref{border-top:1px solid var(--line);padding:12px 0}
+.pref:first-of-type{border-top:0}
+.pref b{display:block;font-weight:600;margin-bottom:8px}
+.pref .chips{gap:6px}
+.pref .chip{min-height:38px;padding:7px 12px;font-size:.88rem}
+.hgroup-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.hgroup-head small{color:var(--ink-soft);font-weight:600}
+
 /* Guides */
 .guide-card{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px}
 .guide-card .gi{font-size:1.6rem;width:44px;height:44px;border-radius:12px;background:var(--violet-soft);display:grid;place-items:center;flex:none}
@@ -306,6 +324,7 @@ nav button[aria-current="page"]{color:var(--violet)}
 <div class="toast" id="toast" role="status"><span id="toast-msg"></span><button id="toast-undo" hidden>Undo</button></div>
 
 <script src="guides.js"></script>
+<script src="hospital.js"></script>
 <script>
 /* ==================================================================
    Reference data
@@ -485,14 +504,19 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function freshMeta(){
   return {
     settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:'', ldPhone:'', callRule:5},
-    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], updatedAt:0
+    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, updatedAt:0
   };
 }
 function normalizeMeta(m){
   const f = freshMeta();
   m = m && typeof m === 'object' ? m : {};
   return Object.assign(f, m, {settings:Object.assign(f.settings, m.settings || {})},
-    ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes','contractions'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})));
+    ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes','contractions'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})),
+    {hospital: (() => {
+      const h = m.hospital && typeof m.hospital === 'object' ? m.hospital : {};
+      return {done: h.done && typeof h.done === 'object' ? h.done : {}, custom: Array.isArray(h.custom) ? h.custom : [],
+              prefs: h.prefs && typeof h.prefs === 'object' ? h.prefs : {}, prefNotes: h.prefNotes || '', info: h.info && typeof h.info === 'object' ? h.info : {}};
+    })()});
 }
 function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
 function lsSet(k,v){ try{ localStorage.setItem(k,v); return true; }catch(e){ return false; } }
@@ -912,7 +936,7 @@ function viewToday(){
     ${urgentBanner(k)}
     <div class="ring-wrap">${ringSVG()}<div class="ring-center"><div>${center}</div></div></div>
     ${!past && ctActive() ? `<div class="next"><span aria-hidden="true">⏱️</span><span style="flex:1"><strong>Timing contractions.</strong> ${(() => { const st = ctStats(ctSession()); return st.avgInt ? `About ${fmtMin(st.avgInt)} apart.` : ''; })()}</span><button class="linkish" data-goto="body" data-focus="contractions">Open</button></div>` : ''}
-    ${nextHTML}${apptHTML}${past ? '' : todoHTML()}${calHTML}
+    ${nextHTML}${apptHTML}${past ? '' : hospCard() + todoHTML()}${calHTML}
     <h2>Daily goals</h2>
     <div class="tasks">${tasksHTML || `<div class="empty">No goals yet. Add some in More.</div>`}</div>`;
 }
@@ -1422,8 +1446,7 @@ function viewGuidesList(){
   return `<h2 id="guides">Guides</h2><div class="stack">${gs.map(g => `<button class="guide-card" data-guide="${esc(g.id)}">
       <span class="gi" aria-hidden="true">${esc(g.icon || '📘')}</span><span><b>${esc(g.title)}</b><span>${esc(g.subtitle || '')}</span></span></button>`).join('')}</div>`;
 }
-function viewGuide(g){
-  const sec = (x, i) => {
+function guideSec(x, i){
     if(x.kind === 'note') return `<div class="note ${x.tone === 'flag' ? 'flag' : 'info'} mt"><span class="ic" aria-hidden="true">${x.tone === 'flag' ? '⚠️' : 'ℹ️'}</span><p><b>${esc(x.title)}.</b> ${esc(x.text)}</p></div>`;
     let body = '';
     if(x.kind === 'products'){
@@ -1436,7 +1459,9 @@ function viewGuide(g){
         <button class="linkish" data-greset="1" type="button" style="margin-top:6px">Clear checkmarks</button>`;
     }
     return `<details class="gsec"><summary><span>${esc(x.title)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${x.kind === 'products' ? `<small>${x.items.length} products</small>` : ''}</span></summary><div class="gbody">${body}</div></details>`;
-  };
+  }
+function viewGuide(g){
+  const sec = guideSec;
   return `<header class="top"><button class="linkish" data-guideback="1">‹ More</button></header>
     <h1 class="mt">${esc(g.title)}</h1>
     <p class="small muted mt">${esc(g.subtitle || '')}. Tap a step to check it off as you go.</p>
@@ -1444,7 +1469,87 @@ function viewGuide(g){
     <p class="disclaimer">Your own care plan. Your pediatrician’s and OB’s instructions come first, and follow each product’s label.</p>`;
 }
 
+/* ==================================================================
+   Hospital and birth (content lives in hospital.js)
+================================================================== */
+let hospOpen = false, hospTab = 'list';
+const HOSP = () => window.HOSPITAL || {checklist:[], prefs:[], paperwork:[], advocacy:[]};
+const H = () => state.meta.hospital;
+function hospProgress(){
+  const ids = HOSP().checklist.flatMap(g => g.items.map(([id]) => `c:${g.id}:${id}`)).concat(H().custom.map(c => `x:${c.id}`));
+  return {done: ids.filter(k => H().done[k]).length, total: ids.length};
+}
+function hospCard(){
+  const p = pregnancy(), pr = hospProgress();
+  if(!p || p.invalid || p.week < 32 || pr.done >= pr.total) return '';
+  return `<div class="next"><span aria-hidden="true">🧳</span><span style="flex:1"><strong>Hospital prep:</strong> ${pr.done} of ${pr.total} ready</span><button class="linkish" data-hosp="list">Open</button></div>`;
+}
+function prefsText(){
+  const lines = [`Birth preferences for ${S().name || 'Christina'} and Viet`, ''];
+  if(H().info.hospital) lines.push(`Hospital: ${H().info.hospital}`);
+  if(H().info.ob) lines.push(`OB/midwife: ${H().info.ob}`);
+  if(H().info.ped) lines.push(`Pediatrician: ${H().info.ped}${H().info.pedPhone ? ` (${H().info.pedPhone})` : ''}`);
+  HOSP().prefs.forEach(sec => {
+    const chosen = sec.items.filter(([id]) => H().prefs[id]);
+    if(!chosen.length) return;
+    lines.push('', sec.section.toUpperCase());
+    chosen.forEach(([id, label]) => lines.push(`• ${label}: ${H().prefs[id]}`));
+  });
+  if(H().prefNotes.trim()) lines.push('', 'NOTES', H().prefNotes.trim());
+  lines.push('', 'Please talk with us before any non-emergency intervention. Thank you for taking care of us.');
+  return lines.join('\n');
+}
+function viewHospital(){
+  const tabs = [['list','Checklist'],['prefs','Preferences'],['paper','Paperwork'],['adv','Advocacy']];
+  const head = `<header class="top"><button class="linkish" data-hospback="1">‹ More</button></header>
+    <h1 class="mt">Hospital and birth</h1>
+    <div class="seg-ctl" role="group" aria-label="Section">${tabs.map(([k,l]) => `<button data-hosptab="${k}" aria-pressed="${hospTab===k}">${l}</button>`).join('')}</div>`;
+  const box = (key, title, sub) => `<button class="hcheck ${H().done[key] ? 'on' : ''}" data-hdone="${esc(key)}" aria-pressed="${!!H().done[key]}">
+      <span class="box" aria-hidden="true">${H().done[key] ? '✓' : ''}</span><span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>`;
+
+  if(hospTab === 'list'){
+    const pr = hospProgress();
+    const groups = HOSP().checklist.map(g => {
+      const keys = g.items.map(([id]) => `c:${g.id}:${id}`), custom = H().custom.filter(c => c.group === g.id);
+      const done = keys.filter(k => H().done[k]).length + custom.filter(c => H().done[`x:${c.id}`]).length;
+      return `<div class="card mt"><div class="hgroup-head"><h3>${esc(g.title)}</h3><small>${done} of ${keys.length + custom.length}</small></div>
+        <div class="mt">${g.items.map(([id, t, sub]) => box(`c:${g.id}:${id}`, t, sub)).join('')}
+        ${custom.map(c => `<div class="hrow">${box(`x:${c.id}`, c.text, '')}<button class="x" data-hcdel="${esc(c.id)}" aria-label="Delete ${esc(c.text)}">×</button></div>`).join('')}</div>
+        <div class="row mt"><input type="text" data-hcadd-in="${g.id}" placeholder="Add an item" aria-label="Add an item to ${esc(g.title)}" style="flex:3"><button class="btn ghost" data-hcadd="${g.id}" type="button">Add</button></div></div>`;
+    }).join('');
+    return head + `<div class="meter"><i style="width:${pr.total ? pr.done/pr.total*100 : 0}%"></i></div>
+      <p class="small muted">${pr.done} of ${pr.total} ready. Checkmarks sync to both phones.</p>${groups}`;
+  }
+
+  if(hospTab === 'prefs'){
+    const info = H().info, f = (k, label, ph, type='text') => `<label class="field">${label}<input type="${type}" data-hinfo="${k}" value="${esc(info[k] || '')}" placeholder="${esc(ph)}"></label>`;
+    return head + `<div class="card form">
+        <h3>Care team</h3>
+        ${f('hospital','Hospital','Name and which entrance to use')}
+        ${f('ob','OB or midwife','Name')}
+        <div class="row">${f('ped','Pediatrician','Name or clinic')}${f('pedPhone','Pediatrician phone','', 'tel')}</div>
+      </div>
+      ${HOSP().prefs.map(sec => `<div class="card mt"><h3>${esc(sec.section)}</h3>
+        ${sec.items.map(([id, label, opts]) => `<div class="pref"><b>${esc(label)}</b><div class="chips">
+          ${opts.map(o => `<button class="chip" data-hpref="${esc(id)}" data-val="${esc(o)}" aria-pressed="${H().prefs[id] === o}">${esc(o)}</button>`).join('')}</div></div>`).join('')}
+      </div>`).join('')}
+      <label class="note-sec"><span class="sec-label">Anything else the team should know</span>
+        <textarea data-hprefnotes="1" placeholder="e.g. Please explain before exams. She does better with a heads-up. Dim lights, music on.">${esc(H().prefNotes)}</textarea></label>
+      <button class="btn mt" data-hcopy="1" type="button" style="width:100%">Copy birth preferences</button>
+      <p class="small muted mt">Paste into a note or email to print one page for the nurse at check-in. Preferences are a starting point; plans can change for safety, and that’s OK.</p>`;
+  }
+
+  if(hospTab === 'paper'){
+    return head + HOSP().paperwork.map(g => `<div class="card mt"><h3>${esc(g.title)}</h3><div class="mt">
+        ${g.steps.map(([t, d], i) => box(`p:${g.id}:${i}`, t, d)).join('')}</div></div>`).join('')
+      + `<p class="disclaimer">Fees and steps are from the Minnesota Department of Health and Hennepin County as of December 2026. Confirm with the county office before you go.</p>`;
+  }
+
+  return head + HOSP().advocacy.map(guideSec).join('').replace(/<details class="gsec">/g, '<details class="gsec" open>');
+}
+
 function viewMore(){
+  if(hospOpen) return pinGate() + viewHospital();
   if(openGuide){
     const g = GUIDE_LIST().find(x => x.id === openGuide);
     if(g) return pinGate() + viewGuide(g);
@@ -1493,6 +1598,8 @@ function viewMore(){
     </div>`).join('');
 
   return `${pinGate()}<header class="top"><h1>More</h1></header>
+    <h2>Hospital and birth</h2>
+    <button class="guide-card" data-hosp="list"><span class="gi" aria-hidden="true">🧳</span><span><b>Hospital and birth</b><span>${(() => { const pr = hospProgress(); return `${pr.done} of ${pr.total} ready · checklist, birth preferences, paperwork, advocacy`; })()}</span></span></button>
     ${viewGuidesList()}
     ${viewNotesList()}
     ${viewTimeline()}
@@ -1593,7 +1700,7 @@ function safeRender(){
   if(a && a.closest('#app') && a.matches('input,textarea,select')) return;
   render();
 }
-document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => { tab = b.dataset.tab; render(); window.scrollTo(0,0); }));
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => { if(b.dataset.tab === 'more' && tab === 'more') hospOpen = false; tab = b.dataset.tab; render(); window.scrollTo(0,0); }));
 
 const val = id => document.getElementById(id)?.value.trim() ?? '';
 
@@ -1657,6 +1764,18 @@ $('#app').addEventListener('click', async e => {
     if(done[ds.ms]) delete done[ds.ms]; else done[ds.ms] = todayKey();
     touchMeta(); render(); return;
   }
+  if(ds.hosp){ tab = 'more'; openGuide = null; openNoteId = null; combinedTpl = null; hospOpen = true; hospTab = ds.hosp; render(); window.scrollTo(0,0); return; }
+  if(ds.hospback){ hospOpen = false; render(); return; }
+  if(ds.hosptab){ hospTab = ds.hosptab; render(); return; }
+  if(ds.hcdel){ H().custom = H().custom.filter(c => c.id !== ds.hcdel); delete H().done[`x:${ds.hcdel}`]; touchMeta(); render(); return; }
+  if(ds.hdone){ if(H().done[ds.hdone]) delete H().done[ds.hdone]; else H().done[ds.hdone] = todayKey(); touchMeta(); render(); return; }
+  if(ds.hcadd){
+    const inp = document.querySelector(`[data-hcadd-in="${ds.hcadd}"]`), text = inp?.value.trim();
+    if(!text){ inp?.focus(); return; }
+    H().custom.push({id:uid(), group:ds.hcadd, text}); touchMeta(); render(); return;
+  }
+  if(ds.hpref){ H().prefs[ds.hpref] = H().prefs[ds.hpref] === ds.val ? '' : ds.val; touchMeta(); render(); return; }
+  if(ds.hcopy){ toast(await copyText(prefsText()) ? 'Birth preferences copied' : 'Couldn’t copy on this device'); return; }
   if(ds.guide){ openGuide = ds.guide; render(); window.scrollTo(0,0); return; }
   if(ds.guideback){ openGuide = null; render(); document.getElementById('guides')?.scrollIntoView({block:'start'}); return; }
   if(ds.gstep){ const on = el.classList.toggle('on'); el.setAttribute('aria-pressed', on); return; }
@@ -1839,6 +1958,7 @@ $('#app').addEventListener('click', e => {
 
 $('#app').addEventListener('keydown', e => {
   if(e.key !== 'Enter') return;
+  if(e.target.dataset.hcaddIn){ document.querySelector(`[data-hcadd="${e.target.dataset.hcaddIn}"]`)?.click(); return; }
   if(e.target.id === 'pin-in') document.getElementById('pin-go').click();
   if(e.target.id === 'q-text') document.getElementById('q-add').click();
 });
@@ -1858,6 +1978,8 @@ $('#app').addEventListener('change', e => {
   }
   if(ds.qtoggle){ const q = state.meta.questions.find(x => x.id === ds.qtoggle); if(q){ q.done = el.checked; touchMeta(); render(); } return; }
   if(el.id === 'feel-note'){ const k = activeKey(); day(k).note = el.value; touchDay(k); return; }
+  if(ds.hinfo){ H().info[ds.hinfo] = el.value.trim(); touchMeta(); return; }
+  if(ds.hprefnotes){ H().prefNotes = el.value; touchMeta(); return; }
   if(el.id === 'dn-pick'){ const v = el.value; viewKey = v && v < todayKey() ? v : null; editingLogId = null; el.blur(); render(); return; }
   if(ds.f){
     const box = el.closest('.goal-edit'), t = state.meta.tasks[Number(box.dataset.idx)];
