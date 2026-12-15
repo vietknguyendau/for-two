@@ -1,0 +1,157 @@
+/* Growing up: milestones and goals from birth to 18.
+   Each entry: [id, category, startMonth, endMonth, title, tip]
+   Ages are in months. Developmental timing follows CDC "Learn the Signs. Act Early."
+   (the age most children reach it); every child has their own pace. */
+window.GROW = {
+  cats: {
+    dev:   {label:'Development', icon:'🌱'},
+    food:  {label:'Food',        icon:'🥩'},
+    water: {label:'Water',       icon:'🏊'},
+    snow:  {label:'Snow',        icon:'🏂'},
+    wheels:{label:'Wheels',      icon:'🚲'},
+    sport: {label:'Sports',      icon:'⛳'},
+    roots: {label:'Family and roots', icon:'🇻🇳'},
+    life:  {label:'Life skills', icon:'🧭'},
+    big:   {label:'Big days',    icon:'⭐'}
+  },
+  stages: [
+    [0, 12, 'First year'],
+    [12, 36, 'Toddler (1–3)'],
+    [36, 60, 'Preschool (3–5)'],
+    [60, 96, 'Early school (5–8)'],
+    [96, 144, 'Big kid (8–12)'],
+    [144, 216, 'Teen (12–18)']
+  ],
+  items: [
+    /* ---------- Development (CDC milestone ages) ---------- */
+    ['smile','dev',1,2,'First real smile','Usually by 2 months, smiling back when you smile.'],
+    ['headup','dev',2,4,'Holds head up during tummy time',''],
+    ['laugh','dev',3,5,'First laugh',''],
+    ['roll','dev',4,6,'Rolls from tummy to back',''],
+    ['sit','dev',6,9,'Sits without support','Usually by 9 months.'],
+    ['tooth','dev',4,12,'First tooth','Anywhere from about 4 to 12 months. Book the first dentist visit by his first tooth or first birthday.'],
+    ['crawl','dev',6,12,'Crawls',''],
+    ['dada','dev',9,12,'Says “mama” or “dada”',''],
+    ['wave','dev',9,12,'Waves bye-bye',''],
+    ['stand','dev',9,13,'Pulls up to stand',''],
+    ['walk','dev',11,18,'First steps','Many walk around 12 months; walking by 18 months is the CDC milestone.'],
+    ['word','dev',12,18,'First word besides mama and dada',''],
+    ['run','dev',18,24,'Runs',''],
+    ['twowords','dev',24,30,'Puts two words together','e.g. “more milk.”'],
+    ['potty','dev',24,42,'Potty trained','Most children are ready somewhere between 2 and 3½. Follow his lead.'],
+    ['ownbed','dev',18,42,'Moves to a big-kid bed','Usually when he can climb out of the crib or around 3 feet tall.'],
+    ['sentence','dev',36,48,'Talks in full sentences',''],
+    ['pedal','dev',36,48,'Pedals a tricycle',''],
+    ['writename','dev',48,66,'Writes his name',''],
+    ['losetooth','dev',66,84,'Loses his first tooth','Usually around 6.'],
+    ['read','dev',66,90,'Reads his first book on his own',''],
+    ['tie','dev',60,84,'Ties his own shoes',''],
+
+    /* ---------- Food ---------- */
+    ['solids','food',5,7,'First solid food','Around 6 months, once he sits with support and shows interest. Iron-rich foods (meat, iron-fortified cereal) are a great first choice.'],
+    ['peanut','food',4,7,'Peanut and other allergens introduced','Early introduction lowers allergy risk. Ask the pediatrician first, especially if he has eczema or an egg allergy.'],
+    ['meatfirst','food',6,8,'First meat','Soft, well-cooked meat: shredded, or long strips of tender meat to gnaw on. Great for iron.'],
+    ['pho','food',6,10,'First taste of Dad’s phở broth','Low-sodium, cooled, no added fish sauce at first.'],
+    ['pincer','food',8,10,'Picks up food with thumb and finger',''],
+    ['cup','food',6,12,'Drinks from an open cup',''],
+    ['honey','food',12,13,'Honey is OK now','No honey before 12 months (botulism risk).'],
+    ['milk','food',12,13,'Switches to whole cow’s milk','At 12 months, per the pediatrician.'],
+    ['familymeal','food',12,18,'Eats the same meal as the family','Cut into small pieces. Round foods like grapes are quartered until about 4.'],
+    ['spoon','food',15,24,'Feeds himself with a spoon',''],
+    ['steak','food',24,48,'First real steak dinner with Dad','Cut small, cooked medium-well or more for little kids. The big moment is chewing a bite like a grown-up.'],
+    ['chopsticks','food',36,72,'Eats with chopsticks','Training chopsticks help.'],
+    ['sushi','food',60,120,'Tries sushi','Cooked rolls first. Raw fish is better saved for older kids.'],
+    ['spicy','food',48,120,'Handles a little spice',''],
+    ['cookdough','food',36,60,'Kneads pizza dough with Dad',''],
+    ['ooni','food',96,144,'Launches his own pizza in the Ooni',''],
+    ['cookmeal','food',120,168,'Cooks a full family dinner on his own',''],
+
+    /* ---------- Water ---------- */
+    ['bath','water',1,6,'Enjoys bath time',''],
+    ['pool','water',6,12,'First time in a pool','Warm water, short and fun, always within arm’s reach.'],
+    ['swimlesson','water',12,48,'First swim lessons','The AAP says lessons can start at age 1. They lower drowning risk but never replace supervision.'],
+    ['floatback','water',36,60,'Floats on his back by himself',''],
+    ['swim25','water',48,84,'Swims across the pool on his own',''],
+    ['tread','water',60,96,'Treads water for a minute','A key water-safety skill.'],
+    ['jumpdeep','water',60,96,'Jumps into the deep end and swims to the side',''],
+    ['lake','water',36,96,'First Minnesota lake day',''],
+    ['kayak','water',96,144,'Paddles a kayak or paddleboard',''],
+    ['lifeguard','water',180,216,'Lifeguard certification','A great first job. Usually 15+.'],
+
+    /* ---------- Snow ---------- */
+    ['firstsnow','snow',0,12,'First snow',''],
+    ['sled','snow',18,48,'First sled ride',''],
+    ['snowman','snow',30,60,'Builds a snowman with Dad',''],
+    ['skate','snow',36,84,'Ice skates on a Minnesota rink',''],
+    ['boardfirst','snow',36,72,'First time on a snowboard','Some kids start around 3–4 on a learner board; many lesson programs start at 5–7. Helmet every time.'],
+    ['boardlesson','snow',48,96,'First snowboard lesson',''],
+    ['link','snow',60,108,'Links turns on a green run',''],
+    ['liftsolo','snow',72,120,'Rides the chairlift',''],
+    ['blue','snow',84,132,'First blue run',''],
+    ['boardday','snow',96,144,'Rides a full day with Dad, no breaks needed',''],
+    ['black','snow',120,192,'First black run',''],
+    ['park','snow',120,192,'First jump in the terrain park',''],
+    ['trip','snow',96,216,'Snowboard trip out West together',''],
+
+    /* ---------- Wheels ---------- */
+    ['stroll','wheels',0,6,'First stroller walk around the lake',''],
+    ['ride','wheels',12,30,'Ride-on or push toy',''],
+    ['balance','wheels',18,42,'Balance bike','Teaches balance first, so pedals come easy later.'],
+    ['scooter','wheels',36,60,'Scooter',''],
+    ['pedals','wheels',36,72,'Rides a pedal bike, no training wheels','Often 4–6 after a balance bike. Helmet every ride.'],
+    ['trail','wheels',72,120,'First trail ride together',''],
+    ['ridesolo','wheels',108,156,'Rides to a friend’s house on his own',''],
+    ['fixflat','wheels',108,168,'Fixes a flat tire',''],
+    ['permit','wheels',180,184,'Driver’s instruction permit','Minnesota: at 15 with driver education. Check MN DVS for current rules.'],
+    ['license','wheels',192,200,'Driver’s license','Minnesota provisional license at 16.'],
+
+    /* ---------- Sports ---------- */
+    ['ball','sport',12,24,'Kicks or throws a ball',''],
+    ['plasticgolf','sport',24,48,'Swings plastic golf clubs',''],
+    ['range','sport',48,84,'First trip to the driving range with Dad','Cut-down junior clubs.'],
+    ['putt','sport',48,96,'Sinks his first putt on a real green',''],
+    ['firstround','sport',84,132,'Plays 9 holes with Dad',''],
+    ['team','sport',48,96,'First team sport','Soccer, T-ball, hockey, whatever he loves.'],
+    ['catch','sport',48,84,'Plays catch',''],
+    ['hockey','sport',48,120,'Tries hockey','A Minnesota rite of passage.'],
+    ['game','sport',36,96,'First pro game (Twins, Wild, Vikings or Wolves)',''],
+    ['par','sport',120,216,'First par',''],
+    ['beatdad','sport',144,216,'Beats Dad at something fair and square',''],
+    ['simulator','sport',84,144,'Golf simulator session together',''],
+
+    /* ---------- Family and roots ---------- */
+    ['grandparents','roots',0,6,'Meets his grandparents',''],
+    ['viet','roots',12,60,'Says his first Vietnamese words',''],
+    ['tet','roots',12,24,'First Tết (Lunar New Year) and lì xì',''],
+    ['dallas','roots',3,24,'First trip to Dallas to see family',''],
+    ['fly','roots',3,36,'First flight',''],
+    ['passport','roots',2,10,'Passport','See Paperwork in Hospital and birth.'],
+    ['vietnam','roots',36,144,'First trip to Vietnam',''],
+    ['recipe','roots',96,168,'Learns a family recipe by heart',''],
+    ['italy','roots',96,192,'Travels to Italy, Singapore or Hawaii together',''],
+
+    /* ---------- Life skills ---------- */
+    ['dress','life',30,54,'Dresses himself',''],
+    ['chores','life',36,60,'First chores (setting the table, feeding a pet)',''],
+    ['allowance','life',60,96,'First allowance and a savings jar','Save, spend, give.'],
+    ['phone','life',60,84,'Knows his address and a parent’s phone number',''],
+    ['bank','life',96,144,'Opens a savings account',''],
+    ['laundry','life',120,156,'Does his own laundry',''],
+    ['budget','life',144,192,'Makes and sticks to a budget',''],
+    ['firstjob','life',168,204,'First job',''],
+    ['invest','life',192,216,'First investment (Roth IRA once he has earned income)',''],
+    ['tire','life',192,216,'Changes a car tire',''],
+    ['volunteer','life',120,216,'Volunteers in the community',''],
+
+    /* ---------- Big days ---------- */
+    ['home','big',0,1,'Comes home from the hospital',''],
+    ['bday1','big',12,13,'First birthday',''],
+    ['daycare','big',2,48,'First day of daycare or preschool',''],
+    ['kinder','big',60,72,'First day of kindergarten',''],
+    ['sleepover','big',72,132,'First sleepover',''],
+    ['camp','big',96,156,'First summer camp',''],
+    ['hs','big',168,180,'First day of high school',''],
+    ['grad','big',204,216,'High school graduation',''],
+    ['vote','big',216,217,'Turns 18 and registers to vote','']
+  ]
+};

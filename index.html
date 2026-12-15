@@ -202,6 +202,27 @@ input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-rad
 .ct-row .when b{display:block;color:var(--ink);font-size:.9rem}
 .ct-live{font-variant-numeric:tabular-nums}
 
+/* Growing up */
+.gr-head{background:var(--violet-soft);border-radius:16px;padding:16px;margin-top:12px}
+.gr-head .age{font-family:var(--serif);font-size:2rem;line-height:1.1}
+.gr-item{border-top:1px solid var(--line);padding:12px 0}
+.gr-item:first-child{border-top:0}
+.gr-row{display:flex;gap:12px;align-items:flex-start}
+.gr-dot{flex:none;width:30px;height:30px;border-radius:50%;border:2px solid var(--violet);background:none;display:grid;place-items:center;font-size:.95rem;padding:0;color:#fff}
+.gr-item.done .gr-dot{background:var(--good);border-color:var(--good)}
+.gr-body{flex:1;min-width:0;background:none;border:0;text-align:left;padding:0}
+.gr-body b{display:block;font-weight:600}
+.gr-body .meta{font-size:.84rem;color:var(--ink-soft)}
+.gr-body .meta .now{color:var(--violet);font-weight:700}
+.gr-body .tip{font-size:.88rem;color:var(--ink-soft);margin-top:3px}
+.gr-body .memo{font-size:.9rem;margin-top:4px;color:var(--ink)}
+.gr-edit{display:grid;gap:8px;margin:10px 0 0 42px}
+.gr-cats{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-top:10px;scrollbar-width:none}
+.gr-cats .chip{flex:none;min-height:38px;padding:7px 12px;font-size:.88rem}
+.gr-mem{display:flex;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:8px}
+.gr-mem .ic{font-size:1.4rem}
+.gr-mem b{display:block;font-weight:600}
+
 /* Hospital */
 .hcheck{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:12px 0}
 .hcheck:first-child{border-top:0}
@@ -325,6 +346,7 @@ nav button[aria-current="page"]{color:var(--violet)}
 
 <script src="guides.js"></script>
 <script src="hospital.js"></script>
+<script src="grow.js"></script>
 <script>
 /* ==================================================================
    Reference data
@@ -504,7 +526,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function freshMeta(){
   return {
     settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:'', ldPhone:'', callRule:5},
-    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, updatedAt:0
+    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, updatedAt:0
   };
 }
 function normalizeMeta(m){
@@ -512,6 +534,10 @@ function normalizeMeta(m){
   m = m && typeof m === 'object' ? m : {};
   return Object.assign(f, m, {settings:Object.assign(f.settings, m.settings || {})},
     ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes','contractions'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})),
+    {grow: (() => {
+      const g = m.grow && typeof m.grow === 'object' ? m.grow : {};
+      return {done: g.done && typeof g.done === 'object' ? g.done : {}, custom: Array.isArray(g.custom) ? g.custom : []};
+    })()},
     {hospital: (() => {
       const h = m.hospital && typeof m.hospital === 'object' ? m.hospital : {};
       return {done: h.done && typeof h.done === 'object' ? h.done : {}, custom: Array.isArray(h.custom) ? h.custom : [],
@@ -936,7 +962,7 @@ function viewToday(){
     ${urgentBanner(k)}
     <div class="ring-wrap">${ringSVG()}<div class="ring-center"><div>${center}</div></div></div>
     ${!past && ctActive() ? `<div class="next"><span aria-hidden="true">⏱️</span><span style="flex:1"><strong>Timing contractions.</strong> ${(() => { const st = ctStats(ctSession()); return st.avgInt ? `About ${fmtMin(st.avgInt)} apart.` : ''; })()}</span><button class="linkish" data-goto="body" data-focus="contractions">Open</button></div>` : ''}
-    ${nextHTML}${apptHTML}${past ? '' : insCard() + hospCard() + todoHTML()}${calHTML}
+    ${nextHTML}${apptHTML}${past ? '' : insCard() + growCard() + hospCard() + todoHTML()}${calHTML}
     <h2>Daily goals</h2>
     <div class="tasks">${tasksHTML || `<div class="empty">No goals yet. Add some in More.</div>`}</div>`;
 }
@@ -1572,7 +1598,123 @@ function viewHospital(){
   return head + HOSP().advocacy.map(guideSec).join('').replace(/<details class="gsec">/g, '<details class="gsec" open>');
 }
 
+/* ==================================================================
+   Growing up (content lives in grow.js)
+================================================================== */
+let growOpen = false, growTab = 'now', growCat = 'all', growEdit = null;
+const GR = () => window.GROW || {cats:{}, stages:[], items:[]};
+const GS = () => state.meta.grow;
+const kidName = () => 'Xander';
+function growBirth(){ const b = H().info.birthDate; return b ? {key:b, real:true} : (S().dueDate ? {key:S().dueDate, real:false} : null); }
+function ageMonths(){
+  const b = growBirth(); if(!b) return null;
+  const bd = parseKey(b.key), t = new Date();
+  let m = (t.getFullYear() - bd.getFullYear())*12 + (t.getMonth() - bd.getMonth());
+  if(t.getDate() < bd.getDate()) m--;
+  return m;
+}
+function ageText(m){
+  if(m === null) return '';
+  if(m < 0) return 'Not born yet';
+  if(m < 24) return `${m} month${m===1?'':'s'}`;
+  const y = Math.floor(m/12), r = m % 12;
+  return `${y} year${y===1?'':'s'}${y < 6 && r ? `, ${r} mo` : ''}`;
+}
+function ageLabel(mo){
+  if(mo < 24) return `${mo} mo`;
+  const y = mo/12; return Number.isInteger(y) ? `${y}` : y % 1 === .5 ? `${Math.floor(y)}½` : `${Math.round(y*10)/10}`;
+}
+function rangeLabel(a, b){
+  if(b - a <= 1) return a < 24 ? `${a} mo` : `age ${ageLabel(a)}`;
+  if(b < 24) return `${a}–${b} mo`;
+  if(a < 24) return `${a} mo – ${ageLabel(b)} yrs`;
+  return `ages ${ageLabel(a)}–${ageLabel(b)}`;
+}
+function growItems(){
+  const base = GR().items.map(([id, cat, a, b, title, tip]) => ({id, cat, a, b, title, tip}));
+  const custom = GS().custom.map(c => ({id:c.id, cat:c.cat, a:c.a, b:c.b, title:c.title, tip:'', custom:true}));
+  return base.concat(custom).sort((x, y) => x.a - y.a || x.b - y.b);
+}
+function growStatus(it, age){
+  if(GS().done[it.id]) return 'done';
+  if(age === null || age < 0) return it.a <= 1 ? 'soon' : 'later';
+  if(age > it.b) return 'past';
+  if(age >= it.a) return 'now';
+  return it.a - age <= 6 ? 'soon' : 'later';
+}
+function growItemHTML(it, age){
+  const st = growStatus(it, age), d = GS().done[it.id], c = GR().cats[it.cat] || {icon:'⭐'};
+  const meta = `${c.icon} ${rangeLabel(it.a, it.b)}${st === 'now' ? ' · <span class="now">now</span>' : ''}${st === 'done' ? ` · ${fmtDate(d.date, {month:'short', day:'numeric', year:'numeric'})}` : ''}`;
+  return `<div class="gr-item ${st}">
+    <div class="gr-row">
+      <button class="gr-dot" data-grdone="${esc(it.id)}" aria-pressed="${st==='done'}" aria-label="Mark ${esc(it.title)} ${st==='done'?'not done':'done'}">${st==='done' ? '✓' : ''}</button>
+      <button class="gr-body" data-gredit="${esc(it.id)}"><b>${esc(it.title)}</b><span class="meta">${meta}</span>
+        ${d && d.note ? `<p class="memo">“${esc(d.note)}”</p>` : (st !== 'done' && it.tip ? `<p class="tip">${esc(it.tip)}</p>` : '')}
+        ${st === 'past' && it.cat === 'dev' ? `<p class="tip">Every child has his own pace. If it hasn’t happened, mention it at the next checkup.</p>` : ''}</button>
+    </div>
+    ${growEdit === it.id ? `<div class="gr-edit">
+      <label class="field">Date<input type="date" id="gr-date" value="${esc(d?.date || todayKey())}" max="${todayKey()}"></label>
+      <textarea id="gr-note" placeholder="The story: where, who was there, what he did" aria-label="Memory note">${esc(d?.note || '')}</textarea>
+      <div class="row"><button class="btn ghost" data-grcancel="1" type="button">Cancel</button>
+        ${d ? `<button class="btn danger" data-grundo="${esc(it.id)}" type="button">Not yet</button>` : ''}
+        <button class="btn" data-grsave="${esc(it.id)}" type="button">Save</button></div>
+      ${it.custom ? `<button class="linkish" data-grdel="${esc(it.id)}" type="button">Delete this goal</button>` : ''}
+    </div>` : ''}
+  </div>`;
+}
+function growCard(){
+  const b = growBirth(); if(!b || !b.real) return '';
+  const age = ageMonths(); if(age === null || age < 0 || age > 216) return '';
+  const next = growItems().find(it => growStatus(it, age) === 'now') || growItems().find(it => growStatus(it, age) === 'soon');
+  if(!next) return '';
+  return `<div class="next"><span aria-hidden="true">${(GR().cats[next.cat] || {}).icon || '⭐'}</span><span style="flex:1"><strong>${kidName()}, ${ageText(age)}:</strong> ${esc(next.title)}</span><button class="linkish" data-grow="now">Open</button></div>`;
+}
+function viewGrow(){
+  const age = ageMonths(), b = growBirth(), all = growItems();
+  const inCat = it => growCat === 'all' || it.cat === growCat;
+  const doneCount = all.filter(it => GS().done[it.id]).length;
+  const head = `<header class="top"><button class="linkish" data-growback="1">‹ More</button></header>
+    <h1 class="mt">Growing up</h1>
+    <div class="gr-head">${b ? `<div class="age">${age !== null && age >= 0 ? `${kidName()}, ${ageText(age)}` : kidName()}</div>
+      <p class="small muted">${b.real ? '' : `Counting from the due date. Add his birth date in Hospital and birth → Paperwork. `}${doneCount} of ${all.length} milestones and goals reached.</p>`
+      : `<div class="age">${kidName()}</div><p class="small muted">Add the due date (More → About you) or birth date to line milestones up with his age.</p>`}</div>
+    <div class="seg-ctl" role="group" aria-label="View">${[['now','Now and next'],['age','By age'],['mem','Memories']].map(([k,l]) => `<button data-growtab="${k}" aria-pressed="${growTab===k}">${l}</button>`).join('')}</div>
+    <div class="gr-cats" role="group" aria-label="Category"><button class="chip" data-growcat="all" aria-pressed="${growCat==='all'}">All</button>${Object.entries(GR().cats).map(([k,c]) => `<button class="chip" data-growcat="${k}" aria-pressed="${growCat===k}">${c.icon} ${esc(c.label)}</button>`).join('')}</div>`;
+
+  if(growTab === 'mem'){
+    const mem = all.filter(it => GS().done[it.id] && inCat(it)).sort((x, y) => GS().done[y.id].date.localeCompare(GS().done[x.id].date));
+    return head + (mem.length ? mem.map(it => { const d = GS().done[it.id]; return `<div class="gr-mem"><span class="ic" aria-hidden="true">${(GR().cats[it.cat]||{}).icon||'⭐'}</span><span><b>${esc(it.title)}</b>
+        <span class="small muted">${fmtDate(d.date, {month:'long', day:'numeric', year:'numeric'})}${b && b.real ? ` · ${ageText(Math.max(0, Math.round((parseKey(d.date) - parseKey(b.key)) / 2629800000)))}` : ''}</span>${d.note ? `<p class="memo">${esc(d.note)}</p>` : ''}</span></div>`; }).join('')
+      : `<div class="empty mt">Every milestone you check off lands here with its date and story, like a baby book that writes itself.</div>`);
+  }
+
+  const addForm = `<div class="card form mt"><h3>Add your own goal</h3>
+      <input type="text" id="gr-title" placeholder="e.g. Hits a drive 100 yards, first ramen night" aria-label="Goal">
+      <div class="row"><select id="gr-cat" aria-label="Category">${Object.entries(GR().cats).map(([k,c]) => `<option value="${k}" ${growCat===k?'selected':''}>${c.icon} ${esc(c.label)}</option>`).join('')}</select>
+        <input type="number" id="gr-age" min="0" max="18" step="0.5" inputmode="decimal" placeholder="Around age" aria-label="Around what age, in years"></div>
+      <button class="btn" data-gradd="1" type="button">Add goal</button></div>`;
+
+  if(growTab === 'now'){
+    const list = all.filter(inCat);
+    const now = (list.filter(it => growStatus(it, age) === 'now' || (it.id === growEdit && it.a <= Math.max(0, age ?? 0)))).sort((x, y) => x.b - y.b);
+    const soon = list.filter(it => growStatus(it, age) === 'soon' || (it.id === growEdit && it.a > Math.max(0, age ?? 0))).slice(0, 8);
+    const sec = (title, arr, empty) => `<div class="card mt"><h3>${title}</h3><div class="mt">${arr.length ? arr.map(it => growItemHTML(it, age)).join('') : `<p class="small muted">${empty}</p>`}</div></div>`;
+    return head + sec(age !== null && age >= 0 ? 'Right about now' : 'First up', age !== null && age >= 0 ? now : soon, 'Nothing in this window. Check what’s next below.')
+      + (age !== null && age >= 0 ? sec('Coming up in the next 6 months', soon, 'Nothing new in the next 6 months for this category.') : '') + addForm;
+  }
+
+  const cur = age === null ? 0 : Math.max(0, age);
+  return head + GR().stages.map(([a, z, label]) => {
+    const arr = all.filter(it => inCat(it) && it.a >= a && it.a < z);
+    if(!arr.length) return '';
+    const done = arr.filter(it => GS().done[it.id]).length;
+    return `<details class="gsec" ${cur >= a && cur < z ? 'open' : ''}><summary><span>${esc(label)}<small>${done} of ${arr.length} done</small></span></summary>
+      <div class="gbody">${arr.map(it => growItemHTML(it, age)).join('')}</div></details>`;
+  }).join('') + addForm;
+}
+
 function viewMore(){
+  if(growOpen) return pinGate() + viewGrow();
   if(hospOpen) return pinGate() + viewHospital();
   if(openGuide){
     const g = GUIDE_LIST().find(x => x.id === openGuide);
@@ -1622,6 +1764,8 @@ function viewMore(){
     </div>`).join('');
 
   return `${pinGate()}<header class="top"><h1>More</h1></header>
+    <h2>Growing up</h2>
+    <button class="guide-card" data-grow="now"><span class="gi" aria-hidden="true">🌱</span><span><b>Growing up</b><span>${(() => { const all = growItems(), d = all.filter(it => GS().done[it.id]).length; return `${d} of ${all.length} · milestones and goals from birth to 18`; })()}</span></span></button>
     <h2>Hospital and birth</h2>
     <button class="guide-card" data-hosp="list"><span class="gi" aria-hidden="true">🧳</span><span><b>Hospital and birth</b><span>${(() => { const pr = hospProgress(); return `${pr.done} of ${pr.total} ready · checklist, birth preferences, paperwork, advocacy`; })()}</span></span></button>
     ${viewGuidesList()}
@@ -1724,7 +1868,7 @@ function safeRender(){
   if(a && a.closest('#app') && a.matches('input,textarea,select')) return;
   render();
 }
-document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => { if(b.dataset.tab === 'more' && tab === 'more') hospOpen = false; tab = b.dataset.tab; render(); window.scrollTo(0,0); }));
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => { if(b.dataset.tab === 'more' && tab === 'more'){ hospOpen = false; growOpen = false; } tab = b.dataset.tab; render(); window.scrollTo(0,0); }));
 
 const val = id => document.getElementById(id)?.value.trim() ?? '';
 
@@ -1787,6 +1931,26 @@ $('#app').addEventListener('click', async e => {
     const done = state.meta.msDone;
     if(done[ds.ms]) delete done[ds.ms]; else done[ds.ms] = todayKey();
     touchMeta(); render(); return;
+  }
+  if(ds.grow){ tab = 'more'; hospOpen = false; openGuide = null; openNoteId = null; combinedTpl = null; growOpen = true; growTab = ds.grow; growEdit = null; render(); window.scrollTo(0,0); return; }
+  if(ds.growback){ growOpen = false; growEdit = null; render(); return; }
+  if(ds.growtab){ growTab = ds.growtab; growEdit = null; render(); return; }
+  if(ds.growcat){ growCat = ds.growcat; growEdit = null; render(); return; }
+  if(ds.grdone){
+    if(GS().done[ds.grdone]){ const old = GS().done[ds.grdone]; delete GS().done[ds.grdone]; touchMeta(); render(); toast('Unchecked', () => { GS().done[ds.grdone] = old; touchMeta(); }); }
+    else { GS().done[ds.grdone] = {date:todayKey(), note:''}; growEdit = ds.grdone; touchMeta(); render(); document.getElementById('gr-note')?.focus(); toast('Milestone saved. Add the story if you like.'); }
+    return;
+  }
+  if(ds.gredit){ growEdit = growEdit === ds.gredit ? null : ds.gredit; render(); return; }
+  if(ds.grcancel){ growEdit = null; render(); return; }
+  if(ds.grsave){ GS().done[ds.grsave] = {date: val('gr-date') || todayKey(), note: val('gr-note')}; growEdit = null; touchMeta(); render(); toast('Saved to memories'); return; }
+  if(ds.grundo){ delete GS().done[ds.grundo]; growEdit = null; touchMeta(); render(); return; }
+  if(ds.grdel){ GS().custom = GS().custom.filter(c => c.id !== ds.grdel); delete GS().done[ds.grdel]; growEdit = null; touchMeta(); render(); return; }
+  if(ds.gradd){
+    const title = val('gr-title'), y = Number(val('gr-age'));
+    if(!title || val('gr-age') === '' || !(y >= 0 && y <= 18)){ toast('Add a goal and an age from 0 to 18'); return; }
+    const a = Math.round(y*12); GS().custom.push({id:'g-'+uid(), cat: val('gr-cat') || 'life', a, b: a + (a < 24 ? 3 : 12), title});
+    touchMeta(); render(); toast(`Added ${title}`); return;
   }
   if(ds.hosp){ tab = 'more'; openGuide = null; openNoteId = null; combinedTpl = null; hospOpen = true; hospTab = ds.hosp; render(); window.scrollTo(0,0); return; }
   if(ds.hospback){ hospOpen = false; render(); return; }
