@@ -114,6 +114,10 @@ p{margin:0}
 .chip[aria-pressed="true"] small{color:inherit}
 .chip.urg[aria-pressed="true"]{background:var(--avoid);border-color:var(--avoid);color:#fff}
 
+.today-loop{display:block;position:relative;width:100%;padding:0;margin:12px 0;border:0;border-radius:16px;overflow:hidden;background:var(--surface)}
+.today-loop[hidden]{display:none}
+.today-loop video{display:block;width:100%;max-height:30vh;object-fit:contain}
+.today-loop span{position:absolute;bottom:8px;right:8px;background:#0009;color:white;border-radius:20px;padding:6px 12px;font-size:13px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px}
 .form{display:grid;gap:10px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
@@ -960,6 +964,7 @@ function viewToday(){
       <span class="date">${new Date().toLocaleDateString(undefined,{weekday:'long', month:'short', day:'numeric'})}</span></header>
     ${dayNav()}
     ${urgentBanner(k)}
+    ${past ? '' : '<div id="loop-slot"></div>'}
     <div class="ring-wrap">${ringSVG()}<div class="ring-center"><div>${center}</div></div></div>
     ${!past && ctActive() ? `<div class="next"><span aria-hidden="true">⏱️</span><span style="flex:1"><strong>Timing contractions.</strong> ${(() => { const st = ctStats(ctSession()); return st.avgInt ? `About ${fmtMin(st.avgInt)} apart.` : ''; })()}</span><button class="linkish" data-goto="body" data-focus="contractions">Open</button></div>` : ''}
     ${nextHTML}${apptHTML}${past ? '' : insCard() + growCard() + hospCard() + todoHTML()}${calHTML}
@@ -1764,6 +1769,13 @@ function viewMore(){
     </div>`).join('');
 
   return `${pinGate()}<header class="top"><h1>More</h1></header>
+    <h2>Today video</h2>
+    <div class="card">
+      <p>Saved only in this browser. Anyone using this browser profile can see it. Clearing site data removes it.</p>
+      <button class="btn ghost" id="choose-loop">${clip.src ? 'Replace video' : 'Choose video'}</button>
+      <input hidden type="file" id="loop-file" accept="video/*">
+      ${clip.src ? '<button class="linkish" id="remove-loop">Remove video</button>' : ''}
+    </div>
     <h2>Growing up</h2>
     <button class="guide-card" data-grow="now"><span class="gi" aria-hidden="true">🌱</span><span><b>Growing up</b><span>${(() => { const all = growItems(), d = all.filter(it => GS().done[it.id]).length; return `${d} of ${all.length} · milestones and goals from birth to 18`; })()}</span></span></button>
     <h2>Hospital and birth</h2>
@@ -1858,8 +1870,87 @@ function viewMore(){
 ================================================================== */
 let tab = 'today';
 const VIEWS = {today:viewToday, log:viewLog, body:viewBody, insights:viewInsights, more:viewMore};
+// Keep playback position and the user's pause choice across dashboard updates.
+const loopButton = document.createElement('button');
+loopButton.className = 'today-loop';
+loopButton.hidden = true;
+loopButton.innerHTML = '<video muted loop playsinline aria-hidden="true"></video><span>Play</span>';
+const clip = loopButton.querySelector('video');
+clip.muted = true;
+let playLoop = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+function syncLoop(){
+  if (!clip.src || !loopButton.isConnected || !playLoop) clip.pause();
+  else clip.play().catch(() => {}); // The Play button remains available if autoplay is blocked.
+}
+clip.onloadeddata = () => { loopButton.hidden = false; };
+clip.onerror = () => { loopButton.hidden = true; };
+clip.onplay = clip.onpause = () => {
+  loopButton.querySelector('span').textContent = clip.paused ? 'Play' : 'Pause';
+};
+loopButton.onclick = () => { playLoop = clip.paused; syncLoop(); };
+
+// Use a separate store so the video never enters synced state or JSON backups.
+async function loopStorage(file){
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open('today-video', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('clips');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('clips', file === undefined ? 'readonly' : 'readwrite');
+      const store = tx.objectStore('clips');
+      const req = file === undefined ? store.get('today') :
+        file === null ? store.delete('today') : store.put(file, 'today');
+      tx.oncomplete = () => resolve(req.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+
+async function updateLoop(file){
+  const url = file && URL.createObjectURL(file);
+  try {
+    if(file){
+      const probe = document.createElement('video');
+      probe.muted = true;
+      probe.playsInline = true;
+      probe.preload = 'auto';
+      try {
+        await new Promise((resolve, reject) => {
+          probe.onloadeddata = () => probe.videoWidth ? resolve() : reject();
+          probe.onerror = reject;
+          probe.src = url;
+        });
+      } catch {
+        toast('Cannot play this video. Try an H.264 MP4.');
+        return;
+      } finally { URL.revokeObjectURL(url); }
+    }
+    const saved = await loopStorage(file);
+    const current = file === undefined ? saved : file;
+    if(!current && !clip.src) return;
+    if(clip.src) URL.revokeObjectURL(clip.src);
+    loopButton.hidden = true;
+    if(current) clip.src = URL.createObjectURL(current);
+    else { clip.removeAttribute('src'); clip.load(); }
+    syncLoop();
+    if(tab === 'more') safeRender();
+    if(file !== undefined) toast(file ? 'Video saved on this device' : 'Video removed');
+  } catch {
+    if(file !== undefined) toast('Could not update video. Check browser storage.');
+  }
+}
+
 function render(opts = {}){
   $('#app').innerHTML = VIEWS[tab]();
+  const slot = $('#loop-slot');
+  if (slot) {
+    slot.replaceWith(loopButton);
+
+  }
+  syncLoop();
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
   if(opts.pop){ const c = document.querySelector(`[data-check="${CSS.escape(opts.pop)}"]`); c && c.classList.add('pop'); }
 }
@@ -1876,6 +1967,8 @@ $('#app').addEventListener('click', async e => {
   const el = e.target.closest('button,[data-goto]'); if(!el) return;
   const ds = el.dataset;
 
+  if(el.id === 'choose-loop') return $('#loop-file').click();
+  if(el.id === 'remove-loop') return updateLoop(null);
   if(ds.goto){
     tab = ds.goto; render();
     const f = ds.focus && (document.getElementById(ds.focus) || document.querySelector(`[data-setting="${ds.focus}"]`));
@@ -2153,6 +2246,12 @@ $('#app').addEventListener('keydown', e => {
 
 $('#app').addEventListener('change', e => {
   const el = e.target, ds = el.dataset;
+  if(el.id === 'loop-file'){
+    const file = el.files[0];
+    el.value = '';
+    if(file) updateLoop(file);
+    return;
+  }
   if(ds.setting){
     S()[ds.setting] = ['preWeight','baseCal','calOverride','callRule'].includes(ds.setting) ? (el.value === '' ? '' : Number(el.value)) : el.value.trim();
     touchMeta();
@@ -2251,6 +2350,7 @@ window.addEventListener('pagehide', flushNote);
 window.addEventListener('online', () => pull());
 
 render();
+updateLoop();
 pull();
 checkReminders();
 </script>
