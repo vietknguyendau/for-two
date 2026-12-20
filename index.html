@@ -196,6 +196,19 @@ label.check-row input{width:20px;height:20px;accent-color:var(--violet)}
 input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:3px;flex:none}
 .seg-ctl.tight{margin:6px 0 0}
 
+/* Feedings */
+.feed-card .feed-last{font-size:1.05rem;margin-top:6px}
+.feed-card .feed-last b{font-family:var(--serif);font-weight:400;font-size:1.7rem;display:block;line-height:1.15}
+.feed-card .feed-last.late b{color:var(--caution)}
+.feed-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.feed-btns .btn{min-height:54px;font-size:1rem}
+.feed-live{font-family:var(--serif);font-size:2.6rem;line-height:1;font-variant-numeric:tabular-nums}
+.feed-side{display:inline-block;background:var(--violet);color:var(--on-violet);border-radius:999px;padding:3px 12px;font-weight:700;font-size:.85rem}
+.feed-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.feed-sum div{background:var(--surface-2);border-radius:12px;padding:10px 6px;text-align:center}
+.feed-sum b{display:block;font-family:var(--serif);font-weight:400;font-size:1.4rem}
+.feed-sum small{color:var(--ink-soft);font-size:.76rem}
+
 /* Contractions */
 .kick-btn.running{background:var(--ink);color:var(--bg)}
 .ct-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
@@ -458,7 +471,7 @@ const CAT_LABEL = {under:'underweight', normal:'normal', over:'overweight', obes
 /* ==================================================================
    State, storage and sync
 ================================================================== */
-const LS = 'for-two-v2', LS_PENDING = 'for-two-pending', LS_PIN = 'for-two-pin', LS_V1 = 'for-two-v1', LS_LOOK = 'for-two-look';
+const LS = 'for-two-v2', LS_BASE = 'for-two-base', LS_WHO = 'for-two-who', LS_PENDING = 'for-two-pending', LS_PIN = 'for-two-pin', LS_V1 = 'for-two-v1', LS_LOOK = 'for-two-look';
 
 /* ==================================================================
    Appearance (saved per phone)
@@ -567,14 +580,44 @@ function load(){
 }
 let state = load();
 let pending = (() => { try{ const p = JSON.parse(lsGet(LS_PENDING)); if(p) return {meta:!!p.meta, days:p.days || []}; }catch(e){} return {meta:false, days:[]}; })();
+// What this phone last saw from the server, so edits from both phones can be merged.
+let base = (() => { try{ const b = JSON.parse(lsGet(LS_BASE)); if(b && typeof b === 'object') return {meta:b.meta ?? undefined, days:b.days || {}}; }catch(e){} return {meta:undefined, days:{}}; })();
 let pin = lsGet(LS_PIN) || '';
 let sync = {mode:'checking', msg:'', last:0, pinTried:false};
+
+/* Same three-way merge as api/state.js. */
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const jeq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const idList = v => Array.isArray(v) && v.every(x => isObj(x) && 'id' in x);
+const primList = v => Array.isArray(v) && v.every(x => x === null || typeof x !== 'object');
+function merge3(b, mine, theirs){
+  if(jeq(mine, b)) return theirs;
+  if(jeq(theirs, b)) return mine;
+  if(jeq(mine, theirs)) return mine;
+  if(isObj(mine) && isObj(theirs)){
+    const bb = isObj(b) ? b : {}, out = {};
+    for(const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])){ const v = merge3(bb[k], mine[k], theirs[k]); if(v !== undefined) out[k] = v; }
+    return out;
+  }
+  if(idList(mine) && idList(theirs) && (b === undefined || idList(b))){
+    const map = a => new Map((a || []).map(x => [String(x.id), x]));
+    const B = map(b), M = map(mine), T = map(theirs), out = [];
+    for(const k of [...T.keys(), ...[...M.keys()].filter(k => !T.has(k))]){ const v = merge3(B.get(k), M.get(k), T.get(k)); if(v !== undefined) out.push(v); }
+    return out;
+  }
+  if(primList(mine) && primList(theirs) && (b === undefined || primList(b))){
+    const B = new Set(b || []), gone = x => B.has(x) && (!mine.includes(x) || !theirs.includes(x));
+    return [...new Set([...theirs, ...mine])].filter(x => !gone(x));
+  }
+  return mine === undefined ? theirs : mine;
+}
 
 function persist(){
   const ok = lsSet(LS, JSON.stringify(state));
   lsSet(LS_PENDING, JSON.stringify(pending));
   if(!ok) toast('This phone is out of storage space. Export a backup in More.');
 }
+function saveBase(){ lsSet(LS_BASE, JSON.stringify(base)); }
 function touchMeta(){ state.meta.updatedAt = Date.now(); pending.meta = true; persist(); schedulePush(); }
 function touchDay(k = todayKey()){
   day(k).updatedAt = Date.now();
@@ -591,6 +634,7 @@ async function api(method, body){
 }
 async function pull(){
   if(location.protocol === 'file:'){ sync.mode = 'local'; return; }
+  if(pushing) return;
   try{
     const r = await api('GET');
     if(r.status === 404){ sync.mode = 'local'; safeRender(); return; }
@@ -603,34 +647,64 @@ async function pull(){
       sync.mode = 'synced'; pending.meta = true; pending.days = Object.keys(state.days); persist();
       await push(); safeRender(); return;
     }
-    const keep = new Set(pending.days);
-    if(!pending.meta && !noteTimer) state.meta = normalizeMeta(data.meta);
-    for(const [k,v] of Object.entries(data.days || {})) if(!keep.has(k) && v) state.days[k] = v;
-    lsSet(LS, JSON.stringify(state));
+    if(base.meta === undefined){
+      // First sync on this phone: everything here counts as unsent, so it merges in instead of being replaced.
+      pending.meta = true; pending.days = [...new Set([...pending.days, ...Object.keys(state.days)])];
+    }
+    const before = JSON.stringify(state);
+    // Merge rather than overwrite anything this phone hasn't sent yet.
+    state.meta = normalizeMeta((pending.meta || noteTimer) ? merge3(base.meta, state.meta, data.meta) : data.meta);
+    base.meta = clone(data.meta);
+    for(const [k, v] of Object.entries(data.days || {})){
+      if(!v) continue;
+      state.days[k] = pending.days.includes(k) ? merge3(base.days[k], state.days[k], v) : v;
+      base.days[k] = clone(v);
+    }
+    if(pending.meta || noteTimer) pending.meta = true;
+    saveBase(); persist();
     sync.mode = 'synced'; sync.last = Date.now();
-    safeRender();
+    if(JSON.stringify(state) !== before) safeRender();
     if(pending.meta || pending.days.length) push();
   }catch(e){ sync.mode = 'offline'; safeRender(); }
 }
 let pushTimer, pushing = false;
-function schedulePush(){ clearTimeout(pushTimer); pushTimer = setTimeout(push, 1200); }
+function schedulePush(){ clearTimeout(pushTimer); pushTimer = setTimeout(push, 800); }
 async function push(){
   if(!['synced','offline'].includes(sync.mode)) return;
   if(!pending.meta && !pending.days.length) return;
   if(pushing){ schedulePush(); return; }
   pushing = true;
-  const sentAt = Date.now();
-  const body = {};
-  if(pending.meta) body.meta = state.meta;
-  if(pending.days.length) body.days = Object.fromEntries(pending.days.filter(k => state.days[k]).map(k => [k, state.days[k]]));
+  const sentAt = Date.now(), sent = {meta:null, days:{}};
+  const body = {v:2};
+  if(pending.meta){ sent.meta = clone(state.meta); body.meta = {base: base.meta, value: sent.meta}; }
+  const dayKeys = pending.days.filter(k => state.days[k]);
+  if(dayKeys.length){
+    body.days = {};
+    dayKeys.forEach(k => { sent.days[k] = clone(state.days[k]); body.days[k] = {base: base.days[k], value: sent.days[k]}; });
+  }
   try{
     const r = await api('POST', body);
     if(r.status === 401){ sync.mode = 'needpin'; safeRender(); return; }
     if(!r.ok) throw new Error();
-    pending.meta = pending.meta && state.meta.updatedAt >= sentAt;
-    pending.days = pending.days.filter(k => (state.days[k]?.updatedAt || 0) >= sentAt);
-    lsSet(LS_PENDING, JSON.stringify(pending));
+    const res = await r.json().catch(() => ({}));
+    const before = JSON.stringify(state);
+    if(sent.meta && res.meta){
+      const edited = state.meta.updatedAt > sent.meta.updatedAt;    // changed while saving
+      state.meta = normalizeMeta(edited ? merge3(sent.meta, state.meta, res.meta) : res.meta);
+      base.meta = clone(res.meta);
+      pending.meta = edited;
+    }
+    for(const k of dayKeys){
+      const m = res.days && res.days[k]; if(!m) continue;
+      const edited = (state.days[k]?.updatedAt || 0) > (sent.days[k].updatedAt || 0);
+      state.days[k] = edited ? merge3(sent.days[k], state.days[k], m) : m;
+      base.days[k] = clone(m);
+      if(!edited) pending.days = pending.days.filter(x => x !== k);
+    }
+    saveBase(); persist();
     sync.mode = 'synced'; sync.last = Date.now();
+    if(JSON.stringify(state) !== before) safeRender();
+    if(pending.meta || pending.days.length) schedulePush();
   }catch(e){ sync.mode = 'offline'; }
   finally{ pushing = false; }
 }
@@ -651,7 +725,7 @@ function parseKey(k){ const [y,m,d] = k.split('-').map(Number); return new Date(
 function day(k = todayKey()){
   if(!state.days[k]) state.days[k] = {done:{}, logs:[], notified:{}, symptoms:[], urgent:[], mood:0, note:''};
   const d = state.days[k];
-  d.done ||= {}; d.logs ||= []; d.notified ||= {}; d.symptoms ||= []; d.urgent ||= [];
+  d.done ||= {}; d.logs ||= []; d.notified ||= {}; d.symptoms ||= []; d.urgent ||= []; d.feeds ||= [];
   return d;
 }
 function lastNDays(n){
@@ -967,7 +1041,7 @@ function viewToday(){
     ${past ? '' : '<div id="loop-slot"></div>'}
     <div class="ring-wrap">${ringSVG()}<div class="ring-center"><div>${center}</div></div></div>
     ${!past && ctActive() ? `<div class="next"><span aria-hidden="true">⏱️</span><span style="flex:1"><strong>Timing contractions.</strong> ${(() => { const st = ctStats(ctSession()); return st.avgInt ? `About ${fmtMin(st.avgInt)} apart.` : ''; })()}</span><button class="linkish" data-goto="body" data-focus="contractions">Open</button></div>` : ''}
-    ${nextHTML}${apptHTML}${past ? '' : insCard() + growCard() + hospCard() + todoHTML()}${calHTML}
+    ${nextHTML}${apptHTML}${past ? '' : feedCard() + insCard() + growCard() + hospCard() + todoHTML()}${calHTML}
     <h2>Daily goals</h2>
     <div class="tasks">${tasksHTML || `<div class="empty">No goals yet. Add some in More.</div>`}</div>`;
 }
@@ -983,13 +1057,15 @@ function chipGroup(items, title, r, attr = 'log'){
 }
 function viewLog(){
   const tabs = `<div class="seg-ctl" role="group" aria-label="What to log">
-      <button data-mode="eat" aria-pressed="${logMode==='eat'}">Food and drink</button>
-      <button data-mode="move" aria-pressed="${logMode==='move'}">Movement</button>
-      <button data-mode="feel" aria-pressed="${logMode==='feel'}">How I feel</button>
+      <button data-mode="eat" aria-pressed="${logMode==='eat'}">Food</button>
+      <button data-mode="move" aria-pressed="${logMode==='move'}">Move</button>
+      <button data-mode="feel" aria-pressed="${logMode==='feel'}">Feel</button>
+      <button data-mode="baby" aria-pressed="${logMode==='baby'}">Feeds</button>
     </div>`;
   const k = activeKey(), past = isPast();
   const head = `${pinGate()}<header class="top"><h1>Log</h1></header>${dayNav()}${tabs}`;
   if(logMode === 'feel') return head + viewFeel();
+  if(logMode === 'baby') return head + viewFeedLog();
 
   const items = LIB.filter(i => i.kind === logMode);
   const labels = RATING[logMode];
@@ -1141,6 +1217,125 @@ function viewBody(){
     </div>
     ${lastKicks.length ? `<ul class="list mt">${lastKicks.map(k => `<li><span class="what">${new Date(k.start).toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric'})}, ${fmtClock(k.start)}<span>${k.count} movements in ${fmtDur(k.end-k.start)}</span></span></li>`).join('')}</ul>` : ''}
     ${ctFirst ? '' : viewContractions()}`;
+}
+
+/* ==================================================================
+   Feedings (each feed is stored on the day it started; syncs between phones)
+================================================================== */
+let feedForm = null, feedEdit = null, bottleOz = 2;
+const who = () => lsGet(LS_WHO) || '';
+function showFeeds(){
+  if(H().info.birthDate) return true;
+  const p = pregnancy();
+  return !!(p && !p.invalid && p.daysLeft <= 21);
+}
+function recentFeeds(n = 3){
+  const out = [];
+  for(let i = 0; i < n; i++){ const d = new Date(); d.setDate(d.getDate() - i); (state.days[keyOf(d)]?.feeds || []).forEach(f => out.push(f)); }
+  return out.sort((a, b) => b.ts - a.ts);
+}
+function fmtAgo(ms){
+  const m = Math.max(0, Math.round(ms / 60000));
+  return m < 60 ? `${m} min` : `${Math.floor(m/60)}h ${pad(m%60)}m`;
+}
+function feedSides(f){ return f.type !== 'breast' ? '' : f.l && f.r ? 'Both sides' : f.l ? 'Left' : f.r ? 'Right' : (f.side === 'L' ? 'Left' : f.side === 'R' ? 'Right' : 'Breast'); }
+function feedDesc(f){
+  if(f.type === 'bottle') return `Bottle, ${f.oz || '?'} oz ${f.milk === 'formula' ? 'formula' : 'breast milk'}`;
+  const mins = Math.round(((f.l || 0) + (f.r || 0)) / 60) || f.min || 0;
+  const parts = f.l && f.r ? `L ${Math.round(f.l/60)} + R ${Math.round(f.r/60)} min` : `${mins} min`;
+  return `Nursed, ${feedSides(f)}, ${parts}`;
+}
+function nextSide(){
+  const last = recentFeeds(4).find(f => f.type === 'breast');
+  if(!last) return null;
+  const ls = last.lastSide || (last.r && !last.l ? 'R' : last.l && !last.r ? 'L' : last.side);
+  return ls === 'L' ? 'R' : ls === 'R' ? 'L' : null;
+}
+function sessionSecs(sess, side){
+  return sess.seg.filter(g => g.side === side).reduce((a, g) => a + ((g.end || Date.now()) - g.start), 0) / 1000;
+}
+function whoPicker(){
+  if(who()) return '';
+  return `<div class="mt"><p class="small muted">Who uses this phone? Feeds get labeled with your name.</p>
+    <div class="row mt"><button class="btn ghost" data-setwho="Christina" type="button">Christina</button><button class="btn ghost" data-setwho="Viet" type="button">Viet</button></div></div>`;
+}
+function feedFormHTML(){
+  if(feedForm === 'bottle'){
+    const now = new Date(), hhmm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    return `<div class="card form mt" style="background:var(--surface-2)">
+      <h3>Bottle</h3>
+      <div class="chips">${[1,1.5,2,2.5,3,3.5,4,5].map(o => `<button class="chip" data-boz="${o}" aria-pressed="${bottleOz===o}">${o} oz</button>`).join('')}</div>
+      <div class="row"><select id="fb-milk" aria-label="Milk"><option value="breast">Breast milk</option><option value="formula">Formula</option></select>
+        <input type="time" id="fb-time" value="${hhmm}" aria-label="Time"></div>
+      <div class="row"><button class="btn ghost" data-feedcancel="1" type="button">Cancel</button><button class="btn" data-feedsave="bottle" type="button">Save bottle</button></div></div>`;
+  }
+  if(feedForm === 'past'){
+    const now = new Date(); now.setMinutes(now.getMinutes() - 30);
+    const dt = `${keyOf(now)}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    return `<div class="card form mt" style="background:var(--surface-2)">
+      <h3>Log a past feed</h3>
+      <label class="field">Started<input type="datetime-local" id="fp-time" value="${dt}" max="${keyOf(new Date())}T23:59"></label>
+      <div class="row"><select id="fp-type" aria-label="Type"><option value="L">Nursed, left</option><option value="R">Nursed, right</option><option value="B">Nursed, both</option><option value="bottle">Bottle</option></select>
+        <input type="number" id="fp-amt" min="0" step="0.5" inputmode="decimal" placeholder="Minutes or oz" aria-label="Minutes, or ounces for a bottle"></div>
+      <div class="row"><button class="btn ghost" data-feedcancel="1" type="button">Cancel</button><button class="btn" data-feedsave="past" type="button">Save feed</button></div></div>`;
+  }
+  return '';
+}
+function feedCard(){
+  if(!showFeeds()) return '';
+  const sess = state.meta.feedSession;
+  if(sess){
+    const cur = sess.seg[sess.seg.length - 1];
+    return `<div class="card mt feed-card"><div class="top"><h3>Nursing now</h3><span class="feed-side">${cur.side === 'L' ? 'Left' : 'Right'}</span></div>
+      <div class="feed-live mt" id="feed-live">${fmtDur(Date.now() - sess.start)}</div>
+      <p class="small muted" id="feed-split">Left ${fmtDur(sessionSecs(sess,'L')*1000)} · Right ${fmtDur(sessionSecs(sess,'R')*1000)}${sess.by ? ` · started by ${esc(sess.by)}` : ''}</p>
+      <div class="feed-btns"><button class="btn ghost" data-feedswitch="1" type="button">Switch to ${cur.side === 'L' ? 'right' : 'left'}</button><button class="btn" data-feedstop="1" type="button">Done, save</button></div>
+      <button class="linkish mt" data-feeddiscard="1" type="button">Discard this feed</button></div>`;
+  }
+  const last = recentFeeds()[0], ns = nextSide();
+  const ago = last ? Date.now() - last.ts : 0, late = last && ago > 3*3600*1000;
+  const todayN = (state.days[todayKey()]?.feeds || []).length;
+  return `<div class="card mt feed-card"><div class="top"><h3>Feedings</h3><button class="linkish" data-feedlog="1">Log</button></div>
+    ${last ? `<div class="feed-last ${late ? 'late' : ''}"><b>${fmtAgo(ago)} ago</b>
+      <span class="small muted">${fmtClock(last.ts)} · ${esc(feedDesc(last))}${last.by ? ` · ${esc(last.by)}` : ''}</span></div>
+      <p class="small mt">${ns ? `Start on the <b>${ns === 'L' ? 'left' : 'right'}</b> next. ` : ''}${todayN} feed${todayN === 1 ? '' : 's'} today (8–12 a day is typical).</p>
+      ${late ? `<p class="small" style="color:var(--caution);font-weight:600;margin-top:4px">Over 3 hours. Until he’s back to birth weight, wake him to feed after 3 hours during the day or 4 at night.</p>` : ''}`
+    : `<p class="small muted mt">No feeds logged yet. Tap a side when he latches; the timer runs on both phones.</p>`}
+    ${whoPicker()}
+    <div class="feed-btns">
+      <button class="btn ${ns === 'L' ? '' : 'ghost'}" data-feedstart="L" type="button">Nurse left</button>
+      <button class="btn ${ns === 'R' ? '' : 'ghost'}" data-feedstart="R" type="button">Nurse right</button>
+      <button class="btn ghost" data-feedform="bottle" type="button">Bottle</button>
+      <button class="btn ghost" data-feedform="past" type="button">Past feed</button>
+    </div>
+    ${feedFormHTML()}</div>`;
+}
+function feedEditForm(f){
+  const t = new Date(f.ts), hhmm = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+  return `<li class="edit-form">
+    <div class="row"><label class="field">Time<input type="time" id="fe-time" value="${hhmm}"></label>
+    ${f.type === 'bottle' ? `<label class="field">Ounces<input type="number" id="fe-oz" min="0" step="0.5" inputmode="decimal" value="${f.oz || ''}"></label>`
+      : `<label class="field">Left min<input type="number" id="fe-l" min="0" inputmode="numeric" value="${Math.round((f.l||0)/60) || ''}"></label><label class="field">Right min<input type="number" id="fe-r" min="0" inputmode="numeric" value="${Math.round((f.r||0)/60) || ''}"></label>`}</div>
+    <div class="row"><button class="btn ghost" data-feededitcancel="1" type="button">Cancel</button><button class="btn danger" data-feeddel="${f.id}" type="button">Delete</button><button class="btn" data-feededitsave="${f.id}" type="button">Save</button></div></li>`;
+}
+function viewFeedLog(){
+  const k = activeKey(), feeds = [...(state.days[k]?.feeds || [])].sort((a, b) => b.ts - a.ts);
+  const oz = feeds.filter(f => f.type === 'bottle').reduce((a, f) => a + (Number(f.oz) || 0), 0);
+  const asc = [...feeds].reverse(), gaps = asc.slice(1).map((f, i) => f.ts - asc[i].ts);
+  const avg = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : 0;
+  return `${isPast() ? '' : feedCard()}
+    <div class="feed-sum"><div><b>${feeds.length}</b><small>feeds</small></div><div><b>${avg ? fmtAgo(avg) : '–'}</b><small>average gap</small></div><div><b>${oz ? Math.round(oz*10)/10 : '–'}</b><small>oz by bottle</small></div></div>
+    <h2>${dayLabel(k)}’s feeds</h2>
+    ${isPast() ? feedFormHTML() + `<div class="row"><button class="btn ghost" data-feedform="past" type="button" style="flex:1">Add a feed to this day</button></div>` : ''}
+    ${feeds.length ? `<ul class="list mt">${feeds.map(f => f.id === feedEdit ? feedEditForm(f) : `<li>
+      <span class="when">${fmtClock(f.ts)}</span>
+      <button class="what" data-feededit="${f.id}">${esc(feedDesc(f))}<span>${f.by ? `${esc(f.by)} · ` : ''}Tap to edit</span></button></li>`).join('')}</ul>`
+    : `<div class="empty mt">No feeds logged ${isPast() ? 'that day' : 'yet today'}.</div>`}`;
+}
+function addFeed(f){
+  const d = new Date(f.ts), k = keyOf(d);
+  day(k).feeds.push({id:uid(), by:who(), ...f});
+  touchDay(k);
 }
 
 /* ==================================================================
@@ -2099,6 +2294,57 @@ $('#app').addEventListener('click', async e => {
   if(ds.looktext){ look.text = ds.looktext; saveLook(); render(); return; }
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
+  if(ds.setwho){ lsSet(LS_WHO, ds.setwho); render(); toast(`This phone is ${ds.setwho}’s`); return; }
+  if(ds.feedlog){ tab = 'log'; logMode = 'baby'; render(); window.scrollTo(0,0); return; }
+  if(ds.feedstart){
+    state.meta.feedSession = {id:uid(), start:Date.now(), by:who(), seg:[{side:ds.feedstart, start:Date.now(), end:null}]};
+    feedForm = null; touchMeta(); render(); if(navigator.vibrate) navigator.vibrate(30); return;
+  }
+  if(ds.feedswitch){
+    const sess = state.meta.feedSession; if(!sess) return;
+    const cur = sess.seg[sess.seg.length - 1]; cur.end = Date.now();
+    sess.seg.push({side: cur.side === 'L' ? 'R' : 'L', start:Date.now(), end:null});
+    touchMeta(); render(); return;
+  }
+  if(ds.feedstop){
+    const sess = state.meta.feedSession; if(!sess) return;
+    sess.seg[sess.seg.length - 1].end = Date.now();
+    const l = Math.round(sessionSecs(sess, 'L')), r = Math.round(sessionSecs(sess, 'R'));
+    state.meta.feedSession = null; touchMeta();
+    addFeed({ts:sess.start, end:Date.now(), type:'breast', l, r, lastSide: sess.seg[sess.seg.length - 1].side, by: sess.by || who()});
+    render(); toast(`Saved: ${fmtDur((l + r) * 1000)} nursing`); return;
+  }
+  if(ds.feeddiscard){ if(confirm('Discard this feed?')){ state.meta.feedSession = null; touchMeta(); render(); } return; }
+  if(ds.feedform){ feedForm = feedForm === ds.feedform ? null : ds.feedform; render(); return; }
+  if(ds.feedcancel){ feedForm = null; render(); return; }
+  if(ds.boz){ bottleOz = Number(ds.boz); render(); return; }
+  if(ds.feedsave === 'bottle'){
+    const [h, m] = (val('fb-time') || '00:00').split(':').map(Number), d = new Date(); d.setHours(h, m, 0, 0);
+    if(d > new Date()) d.setDate(d.getDate() - 1);
+    addFeed({ts:d.getTime(), type:'bottle', oz:bottleOz, milk:val('fb-milk') || 'breast'});
+    feedForm = null; render(); toast(`Saved: ${bottleOz} oz bottle at ${fmtClock(d.getTime())}`); return;
+  }
+  if(ds.feedsave === 'past'){
+    const t = new Date(val('fp-time')), type = val('fp-type'), amt = Number(val('fp-amt')) || 0;
+    if(isNaN(t)){ toast('Pick when it started'); return; }
+    if(type === 'bottle') addFeed({ts:t.getTime(), type:'bottle', oz:amt, milk:'breast'});
+    else { const secs = Math.round(amt * 60); addFeed({ts:t.getTime(), type:'breast', l: type === 'R' ? 0 : (type === 'B' ? secs/2 : secs), r: type === 'L' ? 0 : (type === 'B' ? secs/2 : secs), lastSide: type === 'B' ? 'R' : type}); }
+    feedForm = null; render(); toast(`Feed saved for ${dayLabel(keyOf(t))}`); return;
+  }
+  if(ds.feededit){ feedEdit = ds.feededit; render(); return; }
+  if(ds.feededitcancel){ feedEdit = null; render(); return; }
+  if(ds.feeddel){
+    const k = activeKey(), d = day(k), i = d.feeds.findIndex(f => f.id === ds.feeddel);
+    if(i > -1){ const [g] = d.feeds.splice(i, 1); feedEdit = null; touchDay(k); render(); toast('Feed deleted', () => { d.feeds.splice(i, 0, g); touchDay(k); }); }
+    return;
+  }
+  if(ds.feededitsave){
+    const k = activeKey(), f = day(k).feeds.find(x => x.id === ds.feededitsave); if(!f) return;
+    const [h, m] = (val('fe-time') || '00:00').split(':').map(Number), d = parseKey(k); d.setHours(h, m); f.ts = d.getTime();
+    if(f.type === 'bottle') f.oz = Number(val('fe-oz')) || 0;
+    else { f.l = Math.round((Number(val('fe-l')) || 0) * 60); f.r = Math.round((Number(val('fe-r')) || 0) * 60); }
+    feedEdit = null; touchDay(k); render(); toast('Feed updated'); return;
+  }
   if(ds.ctrule){ S().callRule = Number(ds.ctrule); touchMeta(); render(); toast(`Watching for ${ds.ctrule}-1-1`); return; }
   if(ds.ctdel){
     const i = state.meta.contractions.findIndex(c => c.id === ds.ctdel);
@@ -2198,7 +2444,7 @@ $('#app').addEventListener('click', async e => {
     }
     case 's-reset':
       if(confirm('Delete all goals, logs, weights and appointments everywhere, including the synced copy? Export a backup first if you want to keep it.')){
-        state = {meta:freshMeta(), days:{}}; pending = {meta:false, days:[]}; persist();
+        state = {meta:freshMeta(), days:{}}; pending = {meta:false, days:[]}; base = {meta:undefined, days:{}}; saveBase(); persist();
         if(['synced','offline'].includes(sync.mode)){ try{ await api('POST', {reset:true}); }catch(err){} }
         render(); toast('All data cleared');
       }
@@ -2328,6 +2574,8 @@ setInterval(() => {
 setInterval(() => {
   const ks = state.meta.kickSession, el = document.getElementById('kick-elapsed');
   if(ks && el) el.textContent = fmtDur(Date.now() - ks.start);
+  const fl = document.getElementById('feed-live'), fsess = state.meta.feedSession;
+  if(fl && fsess){ fl.textContent = fmtDur(Date.now() - fsess.start); const sp = document.getElementById('feed-split'); if(sp) sp.textContent = `Left ${fmtDur(sessionSecs(fsess,'L')*1000)} · Right ${fmtDur(sessionSecs(fsess,'R')*1000)}${fsess.by ? ` · started by ${fsess.by}` : ''}`; }
   const live = document.getElementById('ct-live'), since = document.getElementById('ct-since');
   if(live || since){
     const sess = ctSession(), run = sess.find(c => !c.end), last = sess[sess.length-1];
@@ -2339,7 +2587,7 @@ let syncTick = 0;
 setInterval(() => {
   syncTick++;
   if(document.hidden || pushing) return;
-  if(ctActive() || syncTick % 6 === 0) pull();
+  if(ctActive() || state.meta.feedSession || syncTick % 4 === 0) pull();
 }, 15000);
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
