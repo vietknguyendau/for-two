@@ -212,6 +212,22 @@ input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-rad
 .list.compact li{padding:7px 10px;gap:10px}
 .list.compact .what{font-size:.94rem}
 .list.compact .when{width:58px}
+.swatch{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-1px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
+.thumb{width:64px;height:64px;object-fit:cover;border-radius:10px;flex:none !important;cursor:pointer}
+.photo-view{position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:50;display:grid;place-items:center;align-content:center;gap:16px;padding:20px}
+.photo-view img{max-width:100%;max-height:75vh;border-radius:12px}
+.rep-table{width:100%;border-collapse:collapse;margin-top:12px;font-size:.86rem}
+.rep-table th,.rep-table td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+.rep-table th{color:var(--ink-soft);font-weight:600;font-size:.76rem}
+.rep-table tr.sub td{color:var(--ink-soft);font-size:.8rem;padding-top:0}
+.rep-list{padding-left:18px;margin:8px 0;font-size:.9rem}
+.rep-list li{margin:4px 0}
+@media print{
+  nav,.toast,.no-print,.daynav,.past-bar,header.top,.seg-ctl,#app>.seg-ctl{display:none !important}
+  body{background:#fff;color:#000}
+  .app{padding:0;max-width:none}
+  .print-sheet{border:0;padding:0}
+}
 .newdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--violet);margin-left:5px;vertical-align:middle}
 
 /* Contractions */
@@ -548,14 +564,14 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function freshMeta(){
   return {
     settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:'', ldPhone:'', callRule:5},
-    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, updatedAt:0
+    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, updatedAt:0
   };
 }
 function normalizeMeta(m){
   const f = freshMeta();
   m = m && typeof m === 'object' ? m : {};
   return Object.assign(f, m, {settings:Object.assign(f.settings, m.settings || {})},
-    ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes','contractions'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})),
+    ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes','contractions','babyGrowth'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})),
     {grow: (() => {
       const g = m.grow && typeof m.grow === 'object' ? m.grow : {};
       return {done: g.done && typeof g.done === 'object' ? g.done : {}, custom: Array.isArray(g.custom) ? g.custom : []};
@@ -622,6 +638,7 @@ function persist(){
   lsSet(LS_PENDING, JSON.stringify(pending));
   if(!ok) toast('This phone is out of storage space. Export a backup in More.');
 }
+function emptyDay(){ return {done:{}, logs:[], notified:{}, symptoms:[], urgent:[], feeds:[], care:[], pumps:[]}; }
 function saveBase(){ lsSet(LS_BASE, JSON.stringify(base)); }
 function touchMeta(){ state.meta.updatedAt = Date.now(); pending.meta = true; persist(); schedulePush(); }
 function touchDay(k = todayKey()){
@@ -657,18 +674,20 @@ async function pull(){
       pending.meta = true; pending.days = [...new Set([...pending.days, ...Object.keys(state.days)])];
     }
     const before = JSON.stringify(state);
-    // Merge rather than overwrite anything this phone hasn't sent yet.
-    state.meta = normalizeMeta((pending.meta || noteTimer) ? merge3(base.meta, state.meta, data.meta) : data.meta);
+    // Merge rather than overwrite anything this phone hasn't sent yet. With no history yet,
+    // compare against blank defaults, so a default never overwrites the other phone's real value.
+    state.meta = normalizeMeta((pending.meta || noteTimer) ? merge3(base.meta ?? freshMeta(), state.meta, data.meta) : data.meta);
     base.meta = clone(data.meta);
     for(const [k, v] of Object.entries(data.days || {})){
       if(!v) continue;
-      state.days[k] = pending.days.includes(k) ? merge3(base.days[k], state.days[k], v) : v;
+      state.days[k] = pending.days.includes(k) ? merge3(base.days[k] ?? emptyDay(), state.days[k], v) : v;
       base.days[k] = clone(v);
     }
     if(pending.meta || noteTimer) pending.meta = true;
     saveBase(); persist();
     sync.mode = 'synced'; sync.last = Date.now();
     if(JSON.stringify(state) !== before) safeRender();
+    if(photoQueue().length) uploadPhotos();
     if(pending.meta || pending.days.length) push();
   }catch(e){ sync.mode = 'offline'; safeRender(); }
 }
@@ -681,11 +700,11 @@ async function push(){
   pushing = true;
   const sentAt = Date.now(), sent = {meta:null, days:{}};
   const body = {v:2};
-  if(pending.meta){ sent.meta = clone(state.meta); body.meta = {base: base.meta, value: sent.meta}; }
+  if(pending.meta){ sent.meta = clone(state.meta); body.meta = {base: base.meta ?? freshMeta(), value: sent.meta}; }
   const dayKeys = pending.days.filter(k => state.days[k]);
   if(dayKeys.length){
     body.days = {};
-    dayKeys.forEach(k => { sent.days[k] = clone(state.days[k]); body.days[k] = {base: base.days[k], value: sent.days[k]}; });
+    dayKeys.forEach(k => { sent.days[k] = clone(state.days[k]); body.days[k] = {base: base.days[k] ?? emptyDay(), value: sent.days[k]}; });
   }
   try{
     const r = await api('POST', body);
@@ -730,7 +749,7 @@ function parseKey(k){ const [y,m,d] = k.split('-').map(Number); return new Date(
 function day(k = todayKey()){
   if(!state.days[k]) state.days[k] = {done:{}, logs:[], notified:{}, symptoms:[], urgent:[], mood:0, note:''};
   const d = state.days[k];
-  d.done ||= {}; d.logs ||= []; d.notified ||= {}; d.symptoms ||= []; d.urgent ||= []; d.feeds ||= []; d.care ||= [];
+  d.done ||= {}; d.logs ||= []; d.notified ||= {}; d.symptoms ||= []; d.urgent ||= []; d.feeds ||= []; d.care ||= []; d.pumps ||= [];
   return d;
 }
 function lastNDays(n){
@@ -1229,7 +1248,7 @@ function viewBody(){
 ================================================================== */
 let feedForm = null, feedEdit = null, careEdit = null, careForm = null, bottleOz = 2, reportHours = 12;
 const who = () => lsGet(LS_WHO) || '';
-const LS_SEEN = 'for-two-seen';
+const LS_SEEN = 'for-two-seen', LS_FEEDREM = 'for-two-feedrem';
 let seenMark = Number(lsGet(LS_SEEN) || 0);
 function showFeeds(){
   if(H().info.birthDate) return true;
@@ -1251,7 +1270,11 @@ const CARE = {
   bath:  {icon:'🛁', label:'Bath', chip:'Bath'},
   fussy: {icon:'😣', label:'Fussy or crying', chip:'Fussy'},
   temp:  {icon:'🌡️', label:'Temperature', chip:'Temp', ask:'temp'},
-  note:  {icon:'📝', label:'Note', chip:'Note', ask:'note'}
+  note:  {icon:'📝', label:'Note', chip:'Note', ask:'note'},
+  med:   {icon:'💊', label:'Medicine', chip:'Medicine', ask:'text', ph:'Name and dose, e.g. Gas drops 0.3 mL'},
+  visit: {icon:'🩺', label:'Doctor visit', chip:'Doctor visit', ask:'text', ph:'Who, why, and what they said'},
+  vaccine:{icon:'💉', label:'Vaccine', chip:'Vaccine', ask:'text', ph:'Which vaccine, and the lot number if you have it'},
+  solid: {icon:'🥕', label:'Solid food', chip:'Solids', ask:'solid'}
 };
 const isDiaper = t => t === 'wet' || t === 'dirty' || t === 'both';
 function daysBack(n){ const out = []; for(let i = 0; i < n; i++){ const d = new Date(); d.setDate(d.getDate() - i); out.push(keyOf(d)); } return out; }
@@ -1264,6 +1287,7 @@ function babyEntries(from, to = Date.now(), keys = daysBack(3)){
   keys.forEach(k => {
     (state.days[k]?.feeds || []).forEach(f => out.push({kind:'feed', k, ...f}));
     (state.days[k]?.care || []).forEach(c => out.push({kind:'care', k, ...c}));
+    (state.days[k]?.pumps || []).forEach(p => out.push({kind:'pump', k, ...p}));
   });
   return out.filter(e => e.ts >= from && e.ts <= to).sort((a, b) => b.ts - a.ts);
 }
@@ -1289,6 +1313,9 @@ function careTitle(c){
   if(c.type === 'temp') return `Temperature ${c.val || '?'}°F`;
   if(c.type === 'tummy' && c.val) return `Tummy time, ${c.val} min`;
   if(c.type === 'note') return c.val || 'Note';
+  if(c.type === 'solid') return `Tried ${c.val || 'a new food'}${c.react ? ` · ${c.react}` : ''}`;
+  if(t.ask === 'text') return `${t.label}${c.val ? `: ${c.val}` : ''}`;
+  if(isDiaper(c.type) && c.color) return `${t.label}, ${(STOOL.find(x => x[0] === c.color) || [,''])[1].toLowerCase()}`;
   return t.label;
 }
 function nextSide(){
@@ -1334,8 +1361,10 @@ function feedFormHTML(){
       <div class="row"><select id="fb-milk" aria-label="Milk"><option value="breast">Breast milk</option><option value="formula">Formula</option></select>
         <label class="field">Started<input type="time" id="fb-time" value="${hhmm}"></label>
         <label class="field">Minutes<input type="number" id="fb-min" min="0" inputmode="numeric" placeholder="e.g. 15"></label></div>
+      <label class="check-row"><input type="checkbox" id="fb-stash" checked> Breast milk came from the stash</label>
       <div class="row"><button class="btn ghost" data-feedcancel="1" type="button">Cancel</button><button class="btn" data-feedsave="bottle" type="button">Save bottle</button></div></div>`;
   }
+  if(feedForm === 'pump') return pumpFormHTML();
   if(feedForm === 'past'){
     const base = isPast() ? parseKey(activeKey()) : new Date();
     if(isPast()) base.setHours(12, 0); else base.setMinutes(base.getMinutes() - 30);
@@ -1350,9 +1379,21 @@ function feedFormHTML(){
   }
   return '';
 }
+let moreCare = false, diaperFollow = null, solidReact = '';
 function careFormHTML(){
   if(!careForm) return '';
+  if(careForm === 'diaper'){
+    const c = diaperFollow && findCare(diaperFollow.k, diaperFollow.id); if(!c) return '';
+    return `<div class="card mt" style="background:var(--surface-2)"><h3>${CARE[c.type].icon} ${CARE[c.type].label} at ${fmtClock(c.ts)}</h3>
+      <p class="small muted">Optional: add the color or a photo (handy for the pediatrician).</p>${diaperDetailHTML(c, diaperFollow.k)}
+      <button class="btn mt" data-carecancel="1" type="button" style="width:100%">Done</button></div>`;
+  }
   const t = CARE[careForm];
+  if(t.ask === 'text' || t.ask === 'solid') return `<div class="card form mt" style="background:var(--surface-2)"><h3>${t.icon} ${t.label}</h3>
+    <input type="text" id="cf-val" placeholder="${esc(t.ph || 'e.g. avocado, banana, peanut puff')}" aria-label="${esc(t.label)}">
+    ${t.ask === 'solid' ? `<div class="chips">${['Loved it','Okay','Refused','Possible reaction'].map(r => `<button class="chip" data-solidreact="${r}" aria-pressed="${solidReact===r}">${r}</button>`).join('')}</div>
+      ${solidReact === 'Possible reaction' ? `<p class="small" style="color:var(--avoid);font-weight:600">Hives, vomiting, swelling or trouble breathing after a new food: call 911 for breathing trouble or swelling, otherwise call the pediatrician.</p>` : ''}` : ''}
+    <div class="row"><button class="btn ghost" data-carecancel="1" type="button">Cancel</button><button class="btn" data-caresave="${careForm}" type="button">Save</button></div></div>`;
   return `<div class="card form mt" style="background:var(--surface-2)"><h3>${t.icon} ${t.label}</h3>
     ${careForm === 'temp' ? `<input type="number" id="cf-val" step="0.1" min="90" max="110" inputmode="decimal" placeholder="°F, e.g. 98.6" aria-label="Temperature in °F">
       <p class="small muted">Under 3 months, a rectal temperature of 100.4°F or higher means call the pediatrician right away.</p>`
@@ -1362,12 +1403,16 @@ function careFormHTML(){
 }
 function careChips(){
   const asleep = sleepState();
-  const order = ['wet','dirty','both','burp','spit', asleep ? 'wake' : 'sleep','vitd','gas','fussy','tummy','bath','temp','note'];
-  return `<div class="chips mt">${order.map(t => `<button class="chip" data-care="${t}">${CARE[t].icon} ${CARE[t].chip}</button>`).join('')}</div>`;
+  const order = ['wet','dirty','both','burp','spit', asleep ? 'wake' : 'sleep','note'];
+  const more = ['vitd','gas','med','fussy','tummy','bath','temp','visit','vaccine'].concat((dayOfLife() || 0) > 110 ? ['solid'] : []);
+  return `<div class="chips mt">${order.map(t => `<button class="chip" data-care="${t}">${CARE[t].icon} ${CARE[t].chip}</button>`).join('')}
+    <button class="chip" data-morecare="1" aria-pressed="${moreCare}">${moreCare ? 'Less' : 'More…'}</button>
+    ${moreCare ? more.map(t => `<button class="chip" data-care="${t}">${CARE[t].icon} ${CARE[t].chip}</button>`).join('') : ''}</div>`;
 }
 // The control card: nursing timer, bottles, and one-tap care logging.
 function feedCard(){
   if(!showFeeds()) return '';
+  if(state.meta.pumpSession && !state.meta.feedSession) return pumpCard();
   const sess = state.meta.feedSession;
   if(sess){
     const cur = sess.seg[sess.seg.length - 1];
@@ -1399,12 +1444,17 @@ function feedCard(){
 }
 function entryRow(e, showNew = true){
   const fresh = showNew && e.by && e.by !== who() && e.ts > seenMark;
+  if(e.kind === 'pump') return `<li><span class="when">${fmtClock(e.ts)}${fresh ? '<b class="newdot" aria-label="new"></b>' : ''}</span>
+    <button class="what" data-babytab="pump">🥛 ${esc(pumpTitle(e))}<span>${e.min ? `${e.min} min · ` : ''}${esc(e.by || '')}</span></button></li>`;
+  const sw = e.kind === 'care' && e.color ? `<span class="swatch" style="background:${(STOOL.find(x => x[0] === e.color) || [,,'#999'])[2]}"></span>` : '';
+  const cam = e.kind === 'care' && e.photo ? ' 📷' : '';
+  const warn = e.kind === 'care' && stoolWarn(e);
   const icon = e.kind === 'feed' ? (e.type === 'bottle' ? '🍼' : '🤱') : (CARE[e.type]?.icon || '•');
   const title = e.kind === 'feed' ? feedTitle(e) : careTitle(e);
   const sub = e.kind === 'feed' ? feedDetail(e) : fmtClock(e.ts);
-  const hot = e.kind === 'care' && e.type === 'temp' && Number(e.val) >= 100.4;
+  const hot = (e.kind === 'care' && e.type === 'temp' && Number(e.val) >= 100.4) || warn;
   return `<li${hot ? ' style="border-color:var(--avoid)"' : ''}><span class="when">${fmtClock(e.ts)}${fresh ? '<b class="newdot" aria-label="new"></b>' : ''}</span>
-    <button class="what" data-${e.kind === 'feed' ? 'feededit' : 'careedit'}="${e.id}" data-k="${e.k}">${icon} ${esc(title)}<span>${e.kind === 'feed' ? `${sub} · ` : ''}${e.by ? esc(e.by) : ''}</span></button></li>`;
+    <button class="what" data-${e.kind === 'feed' ? 'feededit' : 'careedit'}="${e.id}" data-k="${e.k}">${icon} ${sw}${esc(title)}${cam}<span>${e.kind === 'feed' ? `${sub} · ` : ''}${e.by ? esc(e.by) : ''}</span></button></li>`;
 }
 // The morning report: what happened while you were away.
 function reportCard(){
@@ -1420,6 +1470,9 @@ function reportCard(){
   const others = [...new Set(fresh.map(e => e.by))];
   const asc = [...feeds].reverse(), gaps = asc.slice(1).map((f, i) => f.ts - asc[i].ts), maxGap = Math.max(0, ...gaps);
   const fever = care.find(c => c.type === 'temp' && Number(c.val) >= 100.4);
+  const stoolFlag = care.find(c => stoolWarn(c));
+  const pumped = pumpEntries(from).reduce((a, p) => a + (Number(p.l) || 0) + (Number(p.r) || 0), 0);
+  const bws = birthWeightStatus();
   const dol = dayOfLife(), goal = diaperGoal(dol);
   const todayCare = (state.days[todayKey()]?.care || []);
   const tWet = todayCare.filter(c => c.type === 'wet' || c.type === 'both').length, tDirty = todayCare.filter(c => c.type === 'dirty' || c.type === 'both').length;
@@ -1432,6 +1485,9 @@ function reportCard(){
       <div><b>${wet}<span class="small">💧</span> ${dirty}<span class="small">💩</span></b><small>wet · dirty</small></div>
       <div><b>${sleep ? fmtAgo(sleep) : '–'}</b><small>longest sleep</small></div>
     </div>
+    ${stoolFlag ? `<div class="urgent mt" role="alert"><p><strong>${stoolWarn(stoolFlag)}</strong> Logged at ${fmtClock(stoolFlag.ts)}.</p></div>` : ''}
+    ${pumped ? `<p class="small mt">🥛 Pumped ${Math.round(pumped*10)/10} oz · stash ${stashOz()} oz</p>` : ''}
+    ${bws && !bws.back ? `<p class="small mt">⚖️ Last weigh-in ${fmtLbOz(weighLb(bws.last))}, ${fmtLbOz(Math.abs(bws.diff))} ${bws.diff < 0 ? 'below' : 'above'} birth weight (${bws.pct.toFixed(1)}%).</p>` : ''}
     ${goal ? `<p class="small mt">Day ${dol}: ${tWet} of ${goal.wet}${dol >= 5 ? '+' : ''} wet and ${tDirty} of ${goal.dirty} dirty diapers today.</p>` : ''}
     ${maxGap > 4*3600*1000 ? `<p class="small" style="color:var(--caution);font-weight:600;margin-top:4px">Longest gap between feeds: ${fmtAgo(maxGap)}.</p>` : ''}
     ${ents.length ? `<ul class="list mt compact">${ents.slice(0, 15).map(e => entryRow(e)).join('')}</ul>
@@ -1451,10 +1507,27 @@ function careEditForm(e){
   return `<li class="edit-form"><b>${CARE[e.type]?.icon || ''} ${esc(CARE[e.type]?.label || e.type)}</b>
     <div class="row"><label class="field">Time<input type="time" id="ce-time" value="${hhmm}"></label>
       ${ask === 'temp' ? `<label class="field">°F<input type="number" id="ce-val" step="0.1" inputmode="decimal" value="${esc(e.val || '')}"></label>` : ask === 'tummy' ? `<label class="field">Minutes<input type="number" id="ce-val" inputmode="numeric" value="${esc(e.val || '')}"></label>` : ''}</div>
-    ${ask === 'note' ? `<textarea id="ce-val">${esc(e.val || '')}</textarea>` : ''}
+    ${ask === 'note' ? `<textarea id="ce-val">${esc(e.val || '')}</textarea>` : (ask === 'text' || ask === 'solid') ? `<input type="text" id="ce-val" value="${esc(e.val || '')}">` : ''}
+    ${isDiaper(e.type) ? diaperDetailHTML(e, e.k) : ''}
     <div class="row"><button class="btn ghost" data-feededitcancel="1" type="button">Cancel</button><button class="btn danger" data-caredel="${e.id}" data-k="${e.k}" type="button">Delete</button><button class="btn" data-careeditsave="${e.id}" data-k="${e.k}" type="button">Save</button></div></li>`;
 }
+let babyTab = 'day';
+function babyTabs(){
+  return `<div class="seg-ctl tight mt" role="group" aria-label="Baby section">${[['day','Day'],['pump','Pumping'],['growth','Growth'],['report','Report']].map(([k,l]) => `<button data-babytab="${k}" aria-pressed="${babyTab===k}">${l}</button>`).join('')}</div>`;
+}
+function feedRemindHTML(){
+  const v = lsGet(LS_FEEDREM) || '0';
+  return `<label class="field mt">Remind this phone if no feed in
+    <select id="feedrem">${[['0','Off'],['2','2 hours'],['2.5','2½ hours'],['3','3 hours'],['4','4 hours']].map(([a,b]) => `<option value="${a}" ${v===a?'selected':''}>${b}</option>`).join('')}</select></label>
+    ${v !== '0' && !('Notification' in window && Notification.permission === 'granted') ? `<p class="small muted">Turn on reminders in More → Reminders for this to show as a notification.</p>` : ''}`;
+}
 function viewFeedLog(){
+  if(babyTab === 'pump') return babyTabs() + viewPumping();
+  if(babyTab === 'growth') return babyTabs() + viewGrowth();
+  if(babyTab === 'report') return babyTabs() + viewPedReport();
+  return babyTabs() + viewFeedDay();
+}
+function viewFeedDay(){
   const k = activeKey(), d0 = parseKey(k), from = d0.getTime(), to = from + 86400000 - 1;
   const ents = babyEntries(from, to, [k]);
   const feeds = ents.filter(e => e.kind === 'feed'), care = ents.filter(e => e.kind === 'care');
@@ -1468,7 +1541,8 @@ function viewFeedLog(){
     <h2>${dayLabel(k)}</h2>
     ${isPast() ? feedFormHTML() + `<div class="row"><button class="btn ghost" data-feedform="past" type="button" style="flex:1">Add a feed to this day</button></div>` : ''}
     ${ents.length ? `<ul class="list mt">${ents.map(e => (e.kind === 'feed' && e.id === feedEdit) ? feedEditForm(e) : (e.kind === 'care' && e.id === careEdit) ? careEditForm(e) : entryRow(e, false)).join('')}</ul>`
-    : `<div class="empty mt">Nothing logged ${isPast() ? 'that day' : 'yet today'}.</div>`}`;
+    : `<div class="empty mt">Nothing logged ${isPast() ? 'that day' : 'yet today'}.</div>`}
+    ${isPast() ? '' : feedRemindHTML()}`;
 }
 function addFeed(f){
   const k = keyOf(new Date(f.ts));
@@ -1480,6 +1554,263 @@ function addCare(type, val){
   if(val !== undefined && val !== '') entry.val = val;
   day(k).care.push(entry); touchDay(k);
   return {k, entry};
+}
+
+
+/* ---------- Pumping and milk stash ---------- */
+const STOOL = [
+  ['black','Black, tarry','#2b2b2b'], ['dkgreen','Dark green','#3f5a2a'], ['green','Green','#6c8f2f'],
+  ['yellow','Yellow, seedy','#d9a520'], ['brown','Brown','#8a5a2b'], ['red','Red or bloody','#b3261e'], ['pale','White, pale or clay','#e8e2d0']
+];
+function stoolWarn(c){
+  if(!c || !c.color) return '';
+  if(c.color === 'red') return 'Red or bloody stool: call the pediatrician.';
+  if(c.color === 'pale') return 'White, pale or clay-colored stool: call the pediatrician today.';
+  const dol = dayOfLife();
+  if(c.color === 'black' && dol && dol > 5) return 'Black stool after the first few days: call the pediatrician.';
+  return '';
+}
+function allDays(){ return Object.keys(state.days); }
+function stashOz(){
+  const st = state.meta.stash || {base:0, since:0};
+  let oz = Number(st.base) || 0;
+  allDays().forEach(k => {
+    (state.days[k].pumps || []).forEach(p => { if(p.ts >= (st.since || 0) && !p.fed) oz += (Number(p.l) || 0) + (Number(p.r) || 0); });
+    (state.days[k].feeds || []).forEach(f => { if(f.type === 'bottle' && f.milk !== 'formula' && f.fromStash && f.ts >= (st.since || 0)) oz -= Number(f.oz) || 0; });
+  });
+  return Math.max(0, Math.round(oz * 10) / 10);
+}
+function pumpEntries(from, to = Date.now(), keys = daysBack(3)){
+  return keys.flatMap(k => (state.days[k]?.pumps || []).map(p => ({kind:'pump', k, ...p}))).filter(p => p.ts >= from && p.ts <= to);
+}
+function pumpTitle(p){ const t = (Number(p.l) || 0) + (Number(p.r) || 0); return `Pumped ${Math.round(t*10)/10} oz${p.l || p.r ? ` (L ${p.l || 0}, R ${p.r || 0})` : ''}${p.fed ? ', fed right away' : ''}`; }
+function pumpCard(){
+  const ps = state.meta.pumpSession; if(!ps) return '';
+  const el = Date.now() - ps.start, phase = el < 2*60000 ? 'Massage mode: cycle 70, level 2–3 until milk flows' : 'Expression mode: cycle 54, level 4–5 (never painful). If flow slows around minute 8–10, massage again for 1–2 min.';
+  return `<div class="card mt feed-card"><div class="top"><h3>Pumping now</h3><span class="feed-side">Spectra</span></div>
+    <div class="feed-live mt" id="pump-live">${fmtDur(el)}</div>
+    <p class="small muted" id="pump-phase">${phase}</p>
+    <div class="row mt"><label class="field">Left oz<input type="number" id="pp-l" min="0" step="0.25" inputmode="decimal"></label><label class="field">Right oz<input type="number" id="pp-r" min="0" step="0.25" inputmode="decimal"></label></div>
+    <label class="check-row mt"><input type="checkbox" id="pp-fed"> Fed to Xander right away (don’t add to stash)</label>
+    <div class="feed-btns"><button class="btn ghost" data-pumpdiscard="1" type="button">Discard</button><button class="btn" data-pumpstop="1" type="button">Done, save</button></div></div>`;
+}
+function pumpFormHTML(){
+  if(feedForm !== 'pump') return '';
+  const base = isPast() ? parseKey(activeKey()) : new Date(); if(isPast()) base.setHours(12, 0); else base.setMinutes(base.getMinutes() - 20);
+  return `<div class="card form mt" style="background:var(--surface-2)"><h3>Log a pumping session</h3>
+    <label class="field">Started<input type="datetime-local" id="pf-time" value="${keyOf(base)}T${pad(base.getHours())}:${pad(base.getMinutes())}"></label>
+    <div class="row"><label class="field">Minutes<input type="number" id="pf-min" min="0" inputmode="numeric" placeholder="15–20"></label>
+      <label class="field">Left oz<input type="number" id="pf-l" min="0" step="0.25" inputmode="decimal"></label><label class="field">Right oz<input type="number" id="pf-r" min="0" step="0.25" inputmode="decimal"></label></div>
+    <label class="check-row"><input type="checkbox" id="pf-fed"> Fed right away (don’t add to stash)</label>
+    <div class="row"><button class="btn ghost" data-feedcancel="1" type="button">Cancel</button><button class="btn" data-feedsave="pump" type="button">Save</button></div></div>`;
+}
+function addPump(p){ const k = keyOf(new Date(p.ts)); day(k).pumps.push({id:uid(), by:who(), ...p}); touchDay(k); }
+
+/* ---------- Growth: weight, length, head (WHO boys, birth to 24 months) ---------- */
+// WHO simplified field table, weight-for-age, boys, kg: [3rd, 15th, 50th, 85th, 97th] by month 0–24.
+const WHO_WFA_BOYS = [[2.5,2.9,3.3,3.9,4.3],[3.4,3.9,4.5,5.1,5.7],[4.4,4.9,5.6,6.3,7.0],[5.1,5.6,6.4,7.2,7.9],[5.6,6.2,7.0,7.9,8.6],[6.1,6.7,7.5,8.4,9.2],[6.4,7.1,7.9,8.9,9.7],[6.7,7.4,8.3,9.3,10.2],[7.0,7.7,8.6,9.6,10.5],[7.2,7.9,8.9,10.0,10.9],[7.5,8.2,9.2,10.3,11.2],[7.7,8.4,9.4,10.5,11.5],[7.8,8.6,9.6,10.8,11.8],[8.0,8.8,9.9,11.1,12.1],[8.2,9.0,10.1,11.3,12.4],[8.4,9.2,10.3,11.6,12.7],[8.5,9.4,10.5,11.8,12.9],[8.7,9.6,10.7,12.0,13.2],[8.9,9.7,10.9,12.3,13.5],[9.0,9.9,11.1,12.5,13.7],[9.2,10.1,11.3,12.7,14.0],[9.3,10.3,11.5,13.0,14.3],[9.5,10.5,11.8,13.2,14.5],[9.7,10.6,12.0,13.4,14.8],[9.8,10.8,12.2,13.7,15.1]];
+const KG_LB = 2.20462;
+function whoAt(months){
+  const m = Math.max(0, Math.min(24, months)), i = Math.floor(m), f = m - i, a = WHO_WFA_BOYS[i], b = WHO_WFA_BOYS[Math.min(24, i + 1)];
+  return a.map((v, j) => (v + (b[j] - v) * f) * KG_LB);
+}
+function weighLb(g){ return (Number(g.lb) || 0) + (Number(g.oz) || 0) / 16; }
+function fmtLbOz(lb){ const whole = Math.floor(lb), oz = Math.round((lb - whole) * 16 * 10) / 10; return oz >= 16 ? `${whole + 1} lb 0 oz` : whole ? `${whole} lb ${oz} oz` : `${oz} oz`; }
+function growthList(){ return [...(state.meta.babyGrowth || [])].sort((a, b) => a.date.localeCompare(b.date)); }
+function birthWeight(){
+  const g = growthList(), b = g.find(x => x.birth) || (H().info.birthDate && g.find(x => x.date === H().info.birthDate));
+  return b && weighLb(b) ? weighLb(b) : null;
+}
+function ageMonthsAt(dateKey){ const b = H().info.birthDate; return b ? (parseKey(dateKey) - parseKey(b)) / (86400000 * 30.4375) : null; }
+function pctBand(lb, months){
+  const p = whoAt(months), names = ['3rd','15th','50th','85th','97th'];
+  if(lb < p[0]) return 'below the 3rd percentile';
+  if(lb > p[4]) return 'above the 97th percentile';
+  for(let i = 0; i < 4; i++) if(lb <= p[i+1]) return `between the ${names[i]} and ${names[i+1]} percentiles`;
+  return '';
+}
+function birthWeightStatus(){
+  const bw = birthWeight(), g = growthList().filter(x => weighLb(x)), last = g[g.length - 1];
+  if(!bw || !last || last.birth) return null;
+  const diff = weighLb(last) - bw, pct = diff / bw * 100;
+  const back = g.find(x => !x.birth && weighLb(x) >= bw);
+  return {diff, pct, last, back};
+}
+function growthChart(){
+  const pts = growthList().filter(g => weighLb(g)).map(g => ({m: ageMonthsAt(g.date), lb: weighLb(g)})).filter(p => p.m !== null && p.m >= -0.1);
+  if(!H().info.birthDate) return `<p class="small muted mt">Add his birth date (More → Hospital and birth → Paperwork) to see the growth chart.</p>`;
+  const maxM = Math.min(24, Math.max(3, Math.ceil(Math.max(0, ...pts.map(p => p.m)) + 1)));
+  const W = 340, Hh = 220, L = 34, R = 10, T = 10, B = 26;
+  const maxLb = Math.ceil(whoAt(maxM)[4] + 1), minLb = Math.max(0, Math.floor(whoAt(0)[0] - 1));
+  const x = m => L + m / maxM * (W - L - R), y = lb => T + (maxLb - lb) / (maxLb - minLb) * (Hh - T - B);
+  const steps = []; for(let m = 0; m <= maxM + 1e-9; m += maxM / 48) steps.push(m);
+  const band = (lo, hi) => steps.map(m => `${x(m)},${y(whoAt(m)[hi])}`).concat([...steps].reverse().map(m => `${x(m)},${y(whoAt(m)[lo])}`)).join(' ');
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Weight compared with WHO growth standards for boys">
+    <polygon points="${band(0,4)}" fill="var(--surface-2)"/><polygon points="${band(1,3)}" fill="var(--good-soft)"/>
+    <polyline points="${steps.map(m => `${x(m)},${y(whoAt(m)[2])}`).join(' ')}" fill="none" stroke="var(--good)" stroke-dasharray="4 4" stroke-width="1.5"/>`;
+  const tick = maxM <= 6 ? 1 : maxM <= 12 ? 2 : 3;
+  for(let m = 0; m <= maxM; m += tick) svg += `<text x="${x(m)}" y="${Hh-8}" text-anchor="middle">${m}</text>`;
+  const ls = maxLb - minLb > 20 ? 5 : 2;
+  for(let lb = Math.ceil(minLb / ls) * ls; lb <= maxLb; lb += ls) svg += `<text x="${L-6}" y="${y(lb)+4}" text-anchor="end">${lb}</text>`;
+  if(pts.length > 1) svg += `<polyline class="ln" points="${pts.map(p => `${x(p.m)},${y(p.lb)}`).join(' ')}"/>`;
+  pts.forEach(p => svg += `<circle class="pt" cx="${x(p.m)}" cy="${y(p.lb)}" r="4"/>`);
+  return svg + `</svg><p class="small muted">Pounds by age in months. Dashed line is the WHO median for boys; the green band is the 15th–85th percentile and the gray band the 3rd–97th.</p>`;
+}
+
+/* ---------- Photos (compressed on the phone, synced separately) ---------- */
+const photoCache = new Map();
+const LS_PHOTO_Q = 'for-two-photo-queue';
+function photoQueue(){ try{ return JSON.parse(lsGet(LS_PHOTO_Q) || '[]'); }catch(e){ return []; } }
+function setPhotoQueue(q){ lsSet(LS_PHOTO_Q, JSON.stringify(q)); }
+function compressImage(file, maxSide = 720, quality = 0.62){
+  return new Promise((resolve, reject) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, maxSide / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      let q = quality, out = c.toDataURL('image/jpeg', q);
+      while(out.length > 300000 && q > 0.3){ q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+      resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that photo')); };
+    img.src = url;
+  });
+}
+async function savePhoto(id, data){
+  photoCache.set(id, data);
+  try{ localStorage.setItem('ft-ph-' + id, data); }catch(e){}
+  const q = photoQueue(); if(!q.includes(id)){ q.push(id); setPhotoQueue(q); }
+  uploadPhotos();
+}
+async function uploadPhotos(){
+  if(sync.mode !== 'synced') return;
+  for(const id of photoQueue()){
+    const data = photoCache.get(id) || lsGet('ft-ph-' + id); if(!data){ setPhotoQueue(photoQueue().filter(x => x !== id)); continue; }
+    try{
+      const r = await fetch('/api/photo', {method:'POST', headers:{'content-type':'application/json', 'x-app-pin':pin}, body:JSON.stringify({id, data})});
+      if(r.ok || r.status === 400) setPhotoQueue(photoQueue().filter(x => x !== id));
+    }catch(e){ return; }
+  }
+}
+async function getPhoto(id){
+  if(photoCache.has(id)) return photoCache.get(id);
+  const local = lsGet('ft-ph-' + id); if(local){ photoCache.set(id, local); return local; }
+  if(sync.mode !== 'synced') return null;
+  try{
+    const r = await fetch('/api/photo?id=' + encodeURIComponent(id), {headers:{'x-app-pin':pin}, cache:'no-store'});
+    if(!r.ok) return null;
+    const {data} = await r.json(); photoCache.set(id, data); try{ localStorage.setItem('ft-ph-' + id, data); }catch(e){}
+    return data;
+  }catch(e){ return null; }
+}
+function deletePhoto(id){
+  photoCache.delete(id); try{ localStorage.removeItem('ft-ph-' + id); }catch(e){}
+  setPhotoQueue(photoQueue().filter(x => x !== id));
+  if(sync.mode === 'synced') fetch('/api/photo?id=' + encodeURIComponent(id), {method:'DELETE', headers:{'x-app-pin':pin}}).catch(() => {});
+}
+// Fill in any <img data-photo> on the page once the photo is loaded.
+async function hydratePhotos(){
+  for(const img of document.querySelectorAll('img[data-photo]:not([src])')){
+    const data = await getPhoto(img.dataset.photo);
+    if(data) img.src = data; else img.alt = 'Photo not available yet';
+  }
+}
+function showPhoto(id){
+  const o = document.createElement('div'); o.className = 'photo-view'; o.setAttribute('role', 'dialog');
+  o.innerHTML = `<img data-photo="${esc(id)}" alt="Diaper photo"><button class="btn ghost" type="button">Close</button>`;
+  o.addEventListener('click', () => o.remove()); document.body.appendChild(o); hydratePhotos();
+}
+
+/* ---------- Diaper details: color and photo ---------- */
+function diaperDetailHTML(c, k){
+  return `<div class="mt"><p class="small muted">Color</p><div class="chips mt">${STOOL.map(([id, label, hex]) => `<button class="chip" data-stool="${id}" data-cid="${c.id}" data-k="${k}" aria-pressed="${c.color===id}"><span class="swatch" style="background:${hex}"></span>${label}</button>`).join('')}</div>
+    ${stoolWarn(c) ? `<div class="urgent mt" role="alert"><p><strong>${stoolWarn(c)}</strong></p></div>` : ''}
+    <div class="row mt">${c.photo ? `<img class="thumb" data-photo="${esc(c.photo)}" data-showphoto="${esc(c.photo)}" alt="Diaper photo">` : ''}
+      <label class="btn ghost" style="cursor:pointer;flex:1">${c.photo ? 'Replace photo' : '📷 Add photo'}<input type="file" accept="image/*" capture="environment" data-photofor="${c.id}" data-k="${k}" hidden></label>
+      ${c.photo ? `<button class="btn danger" data-photodel="${c.id}" data-k="${k}" type="button">Remove</button>` : ''}</div></div>`;
+}
+function findCare(k, id){ return (state.days[k]?.care || []).find(c => c.id === id); }
+
+/* ---------- Pediatrician report ---------- */
+let reportDays = 3;
+function dayStats(k){
+  const d = state.days[k] || {}, feeds = d.feeds || [], care = d.care || [], pumps = d.pumps || [];
+  const from = parseKey(k).getTime();
+  return {
+    feeds: feeds.length, nurse: feeds.filter(f => f.type === 'breast').reduce((a, f) => a + feedMins(f), 0),
+    oz: Math.round(feeds.filter(f => f.type === 'bottle').reduce((a, f) => a + (Number(f.oz) || 0), 0) * 10) / 10,
+    pumped: Math.round(pumps.reduce((a, p) => a + (Number(p.l) || 0) + (Number(p.r) || 0), 0) * 10) / 10,
+    wet: care.filter(c => c.type === 'wet' || c.type === 'both').length, dirty: care.filter(c => c.type === 'dirty' || c.type === 'both').length,
+    sleep: (() => { const ms = longestSleepIn(from, from + 86400000); return ms ? fmtAgo(ms) : '–'; })(),
+    colors: [...new Set(care.filter(c => c.color).map(c => STOOL.find(s => s[0] === c.color)?.[1]).filter(Boolean))]
+  };
+}
+function longestSleepIn(from, to){
+  const ev = babyEntries(from - 12*3600*1000, to).filter(e => e.kind === 'care' && (e.type === 'sleep' || e.type === 'wake')).reverse();
+  let best = 0, start = null;
+  ev.forEach(e => { if(e.type === 'sleep') start = e.ts; else if(start){ const s = Math.max(start, from), en = Math.min(e.ts, to); if(en > s) best = Math.max(best, en - s); start = null; } });
+  return best;
+}
+function viewPedReport(){
+  const keys = daysBack(reportDays).reverse(), b = H().info.birthDate;
+  const g = growthList().filter(x => weighLb(x)), last = g[g.length - 1], bw = birthWeight(), st = birthWeightStatus();
+  const health = keys.flatMap(k => (state.days[k]?.care || []).map(c => ({...c, k}))).filter(c => ['temp','med','visit','vaccine','note','spit','fussy','solid'].includes(c.type) || stoolWarn(c)).sort((a, z) => a.ts - z.ts);
+  const age = b ? ageText(ageMonths()) : '';
+  return `<div class="seg-ctl tight no-print" role="group" aria-label="Days">${[1,3,7].map(n => `<button data-repdays="${n}" aria-pressed="${reportDays===n}">${n === 1 ? 'Today' : `${n} days`}</button>`).join('')}</div>
+    <div class="card mt print-sheet">
+      <h3>${kidName()} · ${b ? `born ${fmtDate(b, {month:'short', day:'numeric', year:'numeric'})}${age ? `, ${dayOfLife() <= 60 ? `day ${dayOfLife()} of life` : age}` : ''}` : 'Care summary'}</h3>
+      <p class="small muted">Logged by ${esc(S().name || 'Christina')} and Viet in For Two · ${fmtDate(keys[0], {month:'short', day:'numeric'})} to ${fmtDate(keys[keys.length-1], {month:'short', day:'numeric'})}</p>
+      ${bw || last ? `<p class="small mt">${bw ? `Birth weight ${fmtLbOz(bw)}. ` : ''}${last ? `Latest ${fmtLbOz(weighLb(last))} on ${fmtDate(last.date, {month:'short', day:'numeric'})}${st ? ` (${st.diff >= 0 ? '+' : ''}${st.pct.toFixed(1)}% vs birth)` : ''}${ageMonthsAt(last.date) !== null ? `, ${pctBand(weighLb(last), ageMonthsAt(last.date))} (WHO)` : ''}.` : ''}</p>` : ''}
+      <div style="overflow-x:auto"><table class="rep-table"><thead><tr><th>Day</th><th>Feeds</th><th>Nurse</th><th>Bottle</th><th>Pump</th><th>Wet</th><th>Dirty</th><th>Sleep*</th></tr></thead>
+        <tbody>${keys.map(k => { const s = dayStats(k); return `<tr><td>${fmtDate(k, {weekday:'short', day:'numeric'})}</td><td>${s.feeds}</td><td>${s.nurse ? s.nurse + ' min' : '–'}</td><td>${s.oz ? s.oz + ' oz' : '–'}</td><td>${s.pumped ? s.pumped + ' oz' : '–'}</td><td>${s.wet}</td><td>${s.dirty}</td><td>${s.sleep}</td></tr>${s.colors.length ? `<tr class="sub"><td colspan="8">Stool: ${esc(s.colors.join(', '))}</td></tr>` : ''}`; }).join('')}</tbody></table></div><p class="small muted">*Longest logged sleep stretch.</p>
+      <h3 class="mt">Health notes</h3>
+      ${health.length ? `<ul class="rep-list">${health.map(c => `<li><b>${fmtDate(c.k, {month:'numeric', day:'numeric'})} ${fmtClock(c.ts)}</b> ${esc(careTitle(c))}${c.color ? ` (${esc(STOOL.find(s => s[0] === c.color)?.[1] || '')})` : ''}${c.by ? ` · ${esc(c.by)}` : ''}</li>`).join('')}</ul>` : `<p class="small muted">No temperatures, medicines, visits or notes logged.</p>`}
+      <h3 class="mt">Questions for the pediatrician</h3>
+      <p class="small muted">${state.meta.questions.filter(q => !q.done).map(q => esc(q.text)).join(' · ') || 'Add questions in More → Questions.'}</p>
+    </div>
+    <div class="row mt no-print"><button class="btn" data-printrep="1" type="button">Print or save as PDF</button><button class="btn ghost" data-copyrep="1" type="button">Copy as text</button></div>
+    <p class="small muted mt no-print">Bring it to the 48–72 hour checkup, or paste it into a message to the clinic.</p>`;
+}
+function pedReportText(){
+  const keys = daysBack(reportDays).reverse(), lines = [`${kidName()} care summary, ${fmtDate(keys[0], {month:'short', day:'numeric'})} to ${fmtDate(keys[keys.length-1], {month:'short', day:'numeric'})}`];
+  const bw = birthWeight(), g = growthList().filter(x => weighLb(x)), last = g[g.length - 1];
+  if(bw) lines.push(`Birth weight: ${fmtLbOz(bw)}`);
+  if(last) lines.push(`Latest weight: ${fmtLbOz(weighLb(last))} (${fmtDate(last.date, {month:'short', day:'numeric'})})`);
+  keys.forEach(k => { const s = dayStats(k); lines.push(`${fmtDate(k, {weekday:'short', month:'numeric', day:'numeric'})}: ${s.feeds} feeds, nursing ${s.nurse} min, bottle ${s.oz} oz, wet ${s.wet}, dirty ${s.dirty}, longest sleep ${s.sleep}${s.colors.length ? `, stool ${s.colors.join('/')}` : ''}`); });
+  keys.flatMap(k => (state.days[k]?.care || []).map(c => ({...c, k}))).filter(c => ['temp','med','visit','vaccine','note'].includes(c.type)).sort((a, z) => a.ts - z.ts)
+    .forEach(c => lines.push(`- ${fmtDate(c.k, {month:'numeric', day:'numeric'})} ${fmtClock(c.ts)}: ${careTitle(c)}`));
+  return lines.join('\n');
+}
+
+/* ---------- Growth view ---------- */
+function viewGrowth(){
+  const g = growthList(), bw = birthWeight(), st = birthWeightStatus();
+  return `<div class="card form">
+      <h3>Add a weigh-in</h3>
+      <div class="row"><label class="field">Date<input type="date" id="gw-date" value="${todayKey()}" max="${todayKey()}"></label>
+        <label class="field">lb<input type="number" id="gw-lb" min="0" max="40" inputmode="numeric"></label><label class="field">oz<input type="number" id="gw-oz" min="0" max="15.9" step="0.1" inputmode="decimal"></label></div>
+      <div class="row"><label class="field">Length (in)<input type="number" id="gw-len" min="0" step="0.25" inputmode="decimal"></label><label class="field">Head (in)<input type="number" id="gw-head" min="0" step="0.25" inputmode="decimal"></label></div>
+      <label class="check-row"><input type="checkbox" id="gw-birth" ${bw ? '' : 'checked'}> This is his birth weight</label>
+      <button class="btn" data-gwadd="1" type="button">Save</button></div>
+    ${st ? `<div class="note ${st.back ? 'good' : st.pct < -10 ? 'flag' : 'info'} mt"><span class="ic" aria-hidden="true">⚖️</span><p>${st.back
+        ? `<b>Back to birth weight</b> on ${fmtDate(st.back.date, {month:'short', day:'numeric'})}. You can let him sleep longer stretches at night now.`
+        : `<b>${fmtLbOz(Math.abs(st.diff))} ${st.diff < 0 ? 'below' : 'above'} birth weight</b> (${st.pct.toFixed(1)}%). Newborns often lose up to about 7–10% in the first days and regain it by about 2 weeks. Keep waking him to feed until the pediatrician says he’s back to birth weight.${st.pct < -10 ? ' More than 10% down: call the pediatrician.' : ''}`}</p></div>` : ''}
+    <div class="card mt"><h3>Weight</h3>${growthChart()}</div>
+    ${g.length ? `<ul class="list mt">${[...g].reverse().map(x => `<li><span class="what">${fmtDate(x.date, {month:'short', day:'numeric', year:'numeric'})}${x.birth ? ' · birth' : ''}
+        <span>${weighLb(x) ? fmtLbOz(weighLb(x)) : ''}${x.len ? ` · ${x.len} in long` : ''}${x.head ? ` · head ${x.head} in` : ''}${weighLb(x) && ageMonthsAt(x.date) !== null ? ` · ${pctBand(weighLb(x), ageMonthsAt(x.date))}` : ''}</span></span>
+        <button class="x" data-gwdel="${x.id}" aria-label="Delete weigh-in">×</button></li>`).join('')}</ul>` : ''}`;
+}
+function viewPumping(){
+  const pumps = allDays().sort().reverse().slice(0, 14).flatMap(k => (state.days[k].pumps || []).map(p => ({...p, k}))).sort((a, b) => b.ts - a.ts);
+  const today = (state.days[todayKey()]?.pumps || []).reduce((a, p) => a + (Number(p.l) || 0) + (Number(p.r) || 0), 0);
+  return `${state.meta.pumpSession ? '' : `<div class="feed-btns"><button class="btn" data-pumpstart="1" type="button">Start pumping</button><button class="btn ghost" data-feedform="pump" type="button">Log a past session</button></div>`}
+    ${pumpCard()}${pumpFormHTML()}
+    <div class="feed-sum mt"><div><b>${Math.round(today*10)/10}</b><small>oz pumped today</small></div><div><b>${stashOz()}</b><small>oz in the stash</small></div><div><b>${pumps.filter(p => p.ts > Date.now() - 7*86400000).length}</b><small>sessions, 7 days</small></div></div>
+    <div class="row mt"><input type="number" id="stash-set" min="0" step="0.5" inputmode="decimal" placeholder="Stash count (oz)" aria-label="Set stash in ounces" style="flex:2"><button class="btn ghost" data-stashset="1" type="button">Set stash</button></div>
+    <p class="small muted mt">Pumped milk adds to the stash; breast-milk bottles marked “from stash” take it out. Recount the freezer now and then and set the number here.</p>
+    ${pumps.length ? `<ul class="list mt">${pumps.map(p => `<li><span class="when">${fmtDate(p.k, {month:'numeric', day:'numeric'})}<br>${fmtClock(p.ts)}</span><span class="what">${esc(pumpTitle(p))}<span>${p.min ? `${p.min} min · ` : ''}${esc(p.by || '')}</span></span><button class="x" data-pumpdel="${p.id}" data-k="${p.k}" aria-label="Delete session">×</button></li>`).join('')}</ul>`
+      : `<div class="empty mt">No pumping sessions yet. Her protocol starts pumping at about 1 month.</div>`}`;
 }
 
 /* ==================================================================
@@ -2292,6 +2623,7 @@ function render(opts = {}){
   syncLoop();
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
   if(opts.pop){ const c = document.querySelector(`[data-check="${CSS.escape(opts.pop)}"]`); c && c.classList.add('pop'); }
+  if(document.querySelector('img[data-photo]:not([src])')) hydratePhotos();
 }
 function safeRender(){
   const a = document.activeElement;
@@ -2467,7 +2799,8 @@ $('#app').addEventListener('click', async e => {
     const [h, m] = (val('fb-time') || '00:00').split(':').map(Number), d = new Date(); d.setHours(h, m, 0, 0);
     if(d > new Date()) d.setDate(d.getDate() - 1);
     const min = Math.max(0, Math.round(Number(val('fb-min')) || 0));
-    addFeed({ts:d.getTime(), type:'bottle', oz:bottleOz, milk:val('fb-milk') || 'breast', ...(min ? {min, end:d.getTime() + min*60000} : {})});
+    const milk = val('fb-milk') || 'breast';
+    addFeed({ts:d.getTime(), type:'bottle', oz:bottleOz, milk, fromStash: milk === 'breast' && !!document.getElementById('fb-stash')?.checked, ...(min ? {min, end:d.getTime() + min*60000} : {})});
     feedForm = null; render(); toast(`Saved: ${bottleOz} oz bottle at ${fmtClock(d.getTime())}`); return;
   }
   if(ds.feedsave === 'past'){
@@ -2483,15 +2816,62 @@ $('#app').addEventListener('click', async e => {
   }
   if(ds.care){
     const t = CARE[ds.care];
-    if(t.ask || ds.care === 'tummy'){ careForm = careForm === ds.care ? null : ds.care; feedForm = null; render(); document.getElementById('cf-val')?.focus(); return; }
-    const {k, entry} = addCare(ds.care); render();
+    if(t.ask || ds.care === 'tummy'){ careForm = careForm === ds.care ? null : ds.care; solidReact = ''; feedForm = null; render(); document.getElementById('cf-val')?.focus(); return; }
+    const {k, entry} = addCare(ds.care);
+    if(ds.care === 'dirty' || ds.care === 'both'){ careForm = 'diaper'; diaperFollow = {k, id:entry.id}; }
+    render();
     if(navigator.vibrate) navigator.vibrate(15);
     toast(`${t.icon} ${t.label} at ${fmtClock(entry.ts)}`, () => { day(k).care = day(k).care.filter(c => c.id !== entry.id); touchDay(k); }); return;
   }
-  if(ds.carecancel){ careForm = null; render(); return; }
+  if(ds.carecancel){ careForm = null; diaperFollow = null; render(); return; }
+  if(ds.morecare){ moreCare = !moreCare; render(); return; }
+  if(ds.solidreact){ solidReact = solidReact === ds.solidreact ? '' : ds.solidreact; const v = val('cf-val'); render(); const i = document.getElementById('cf-val'); if(i){ i.value = v; } return; }
+  if(ds.stool){
+    const c = findCare(ds.k, ds.cid); if(!c) return;
+    c.color = c.color === ds.stool ? undefined : ds.stool; if(!c.color) delete c.color;
+    touchDay(ds.k); render(); if(stoolWarn(c)) toast(stoolWarn(c)); return;
+  }
+  if(ds.photodel){ const c = findCare(ds.k, ds.photodel); if(c && c.photo){ deletePhoto(c.photo); delete c.photo; touchDay(ds.k); render(); } return; }
+  if(ds.showphoto){ showPhoto(ds.showphoto); return; }
+  if(ds.babytab){ tab = 'log'; logMode = 'baby'; babyTab = ds.babytab; feedForm = null; render(); window.scrollTo(0,0); return; }
+  if(ds.pumpstart){ state.meta.pumpSession = {start:Date.now(), by:who()}; feedForm = null; touchMeta(); render(); return; }
+  if(ds.pumpdiscard){ if(confirm('Discard this pumping session?')){ state.meta.pumpSession = null; touchMeta(); render(); } return; }
+  if(ds.pumpstop){
+    const ps = state.meta.pumpSession; if(!ps) return;
+    const l = Number(val('pp-l')) || 0, r = Number(val('pp-r')) || 0, fed = !!document.getElementById('pp-fed')?.checked;
+    state.meta.pumpSession = null; touchMeta();
+    addPump({ts:ps.start, end:Date.now(), min:Math.round((Date.now() - ps.start) / 60000), l, r, fed, by: ps.by || who()});
+    render(); toast(`Saved: ${Math.round((l + r) * 10) / 10} oz pumped`); return;
+  }
+  if(ds.feedsave === 'pump'){
+    const t = new Date(val('pf-time')); if(isNaN(t) || t.getTime() > Date.now()){ toast('Pick when it started'); return; }
+    const min = Math.round(Number(val('pf-min')) || 0);
+    addPump({ts:t.getTime(), end: min ? t.getTime() + min*60000 : undefined, min, l:Number(val('pf-l')) || 0, r:Number(val('pf-r')) || 0, fed: !!document.getElementById('pf-fed')?.checked});
+    feedForm = null; render(); toast('Pumping session saved'); return;
+  }
+  if(ds.pumpdel){
+    const d = day(ds.k), i = d.pumps.findIndex(x => x.id === ds.pumpdel);
+    if(i > -1){ const [g] = d.pumps.splice(i, 1); touchDay(ds.k); render(); toast('Session deleted', () => { d.pumps.splice(i, 0, g); touchDay(ds.k); }); }
+    return;
+  }
+  if(ds.stashset){ const v = Number(val('stash-set')); if(val('stash-set') === '' || !(v >= 0)){ toast('Enter the ounces in the freezer'); return; } state.meta.stash = {base:v, since:Date.now()}; touchMeta(); render(); toast(`Stash set to ${v} oz`); return; }
+  if(ds.gwadd){
+    const lb = Number(val('gw-lb')) || 0, oz = Number(val('gw-oz')) || 0, len = Number(val('gw-len')) || 0, head = Number(val('gw-head')) || 0;
+    if(!lb && !oz && !len && !head){ toast('Enter a weight, length or head size'); return; }
+    const birth = !!document.getElementById('gw-birth')?.checked;
+    if(birth) state.meta.babyGrowth.forEach(g => { delete g.birth; });
+    state.meta.babyGrowth.push({id:uid(), date: val('gw-date') || todayKey(), lb, oz, len, head, ...(birth ? {birth:true} : {})});
+    touchMeta(); render(); toast(lb || oz ? `Saved ${fmtLbOz(lb + oz/16)}` : 'Saved'); return;
+  }
+  if(ds.gwdel){ const i = state.meta.babyGrowth.findIndex(g => g.id === ds.gwdel); if(i > -1){ const [g] = state.meta.babyGrowth.splice(i, 1); touchMeta(); render(); toast('Weigh-in deleted', () => { state.meta.babyGrowth.push(g); touchMeta(); }); } return; }
+  if(ds.repdays){ reportDays = Number(ds.repdays); render(); return; }
+  if(ds.printrep){ window.print(); return; }
+  if(ds.copyrep){ toast(await copyText(pedReportText()) ? 'Report copied' : 'Couldn’t copy on this device'); return; }
   if(ds.caresave){
     const v = val('cf-val'); if(!v){ document.getElementById('cf-val')?.focus(); return; }
-    const type = ds.caresave; addCare(type, v); careForm = null; render();
+    const type = ds.caresave, {entry} = addCare(type, v);
+    if(type === 'solid' && solidReact){ entry.react = solidReact; touchDay(todayKey()); }
+    careForm = null; solidReact = ''; render();
     if(type === 'temp' && Number(v) >= 100.4) toast('100.4°F or higher: call the pediatrician now.');
     else toast(`${CARE[type].icon} Saved`);
     return;
@@ -2672,7 +3052,7 @@ $('#app').addEventListener('keydown', e => {
   if(e.target.id === 'q-text') document.getElementById('q-add').click();
 });
 
-$('#app').addEventListener('change', e => {
+$('#app').addEventListener('change', async e => {
   const el = e.target, ds = el.dataset;
   if(el.id === 'loop-file'){
     const file = el.files[0];
@@ -2695,6 +3075,16 @@ $('#app').addEventListener('change', e => {
   if(el.id === 'feel-note'){ const k = activeKey(); day(k).note = el.value; touchDay(k); return; }
   if(ds.hinfo){ H().info[ds.hinfo] = el.value.trim(); touchMeta(); return; }
   if(ds.hprefnotes){ H().prefNotes = el.value; touchMeta(); return; }
+  if(ds.photofor){
+    const file = el.files && el.files[0], c = findCare(ds.k, ds.photofor); if(!file || !c) return;
+    try{
+      const data = await compressImage(file), pid = 'p-' + uid();
+      if(c.photo) deletePhoto(c.photo);
+      await savePhoto(pid, data); c.photo = pid; touchDay(ds.k); render(); toast('Photo saved');
+    }catch(err){ toast('Couldn’t use that photo. Try another.'); }
+    return;
+  }
+  if(el.id === 'feedrem'){ lsSet(LS_FEEDREM, el.value); lsSet('for-two-feednotified', ''); render(); toast(el.value === '0' ? 'Feed reminder off' : `This phone will remind you after ${el.value} hours`); return; }
   if(el.id === 'dn-pick'){ const v = el.value; viewKey = v && v < todayKey() ? v : null; editingLogId = null; el.blur(); render(); return; }
   if(ds.f){
     const box = el.closest('.goal-edit'), t = state.meta.tasks[Number(box.dataset.idx)];
@@ -2746,6 +3136,12 @@ function checkReminders(){
     if(nm >= tm - 60 && nm < tm){ d.notified[key] = true; changed = true; notify(`🩺 ${a.title} at ${fmtTime(a.time)}`, a.notes || 'Your questions are saved in the app.', key); }
   });
   if(changed) touchDay(tk);
+  // Per-phone feed reminder
+  const remH = Number(lsGet(LS_FEEDREM) || 0), last = recentFeeds()[0];
+  if(remH && last && !state.meta.feedSession && Date.now() - last.ts > remH * 3600000 && lsGet('for-two-feednotified') !== last.id){
+    lsSet('for-two-feednotified', last.id);
+    notify('🍼 Time to feed Xander?', `${fmtAgo(Date.now() - last.ts)} since the last feed started (${fmtClock(last.ts)}).`, 'feed');
+  }
 }
 let lastDay = todayKey();
 setInterval(() => {
@@ -2756,6 +3152,8 @@ setInterval(() => {
 setInterval(() => {
   const ks = state.meta.kickSession, el = document.getElementById('kick-elapsed');
   if(ks && el) el.textContent = fmtDur(Date.now() - ks.start);
+  const pl = document.getElementById('pump-live'), psess = state.meta.pumpSession;
+  if(pl && psess){ pl.textContent = fmtDur(Date.now() - psess.start); }
   const fl = document.getElementById('feed-live'), fsess = state.meta.feedSession;
   if(fl && fsess){ fl.textContent = fmtDur(Date.now() - fsess.start); const sp = document.getElementById('feed-split'); if(sp) sp.textContent = `Started ${fmtClock(fsess.start)} · Left ${fmtDur(sessionSecs(fsess,'L')*1000)} · Right ${fmtDur(sessionSecs(fsess,'R')*1000)}${fsess.by ? ` · ${fsess.by}` : ''}`; }
   const live = document.getElementById('ct-live'), since = document.getElementById('ct-since');
@@ -2769,7 +3167,7 @@ let syncTick = 0;
 setInterval(() => {
   syncTick++;
   if(document.hidden || pushing) return;
-  if(ctActive() || state.meta.feedSession || syncTick % 4 === 0) pull();
+  if(ctActive() || state.meta.feedSession || state.meta.pumpSession || syncTick % 4 === 0) pull();
 }, 15000);
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
