@@ -209,6 +209,11 @@ input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-rad
 .feed-sum b{display:block;font-family:var(--serif);font-weight:400;font-size:1.4rem}
 .feed-sum small{color:var(--ink-soft);font-size:.76rem}
 
+.list.compact li{padding:7px 10px;gap:10px}
+.list.compact .what{font-size:.94rem}
+.list.compact .when{width:58px}
+.newdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--violet);margin-left:5px;vertical-align:middle}
+
 /* Contractions */
 .kick-btn.running{background:var(--ink);color:var(--bg)}
 .ct-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
@@ -725,7 +730,7 @@ function parseKey(k){ const [y,m,d] = k.split('-').map(Number); return new Date(
 function day(k = todayKey()){
   if(!state.days[k]) state.days[k] = {done:{}, logs:[], notified:{}, symptoms:[], urgent:[], mood:0, note:''};
   const d = state.days[k];
-  d.done ||= {}; d.logs ||= []; d.notified ||= {}; d.symptoms ||= []; d.urgent ||= []; d.feeds ||= [];
+  d.done ||= {}; d.logs ||= []; d.notified ||= {}; d.symptoms ||= []; d.urgent ||= []; d.feeds ||= []; d.care ||= [];
   return d;
 }
 function lastNDays(n){
@@ -1041,7 +1046,7 @@ function viewToday(){
     ${past ? '' : '<div id="loop-slot"></div>'}
     <div class="ring-wrap">${ringSVG()}<div class="ring-center"><div>${center}</div></div></div>
     ${!past && ctActive() ? `<div class="next"><span aria-hidden="true">⏱️</span><span style="flex:1"><strong>Timing contractions.</strong> ${(() => { const st = ctStats(ctSession()); return st.avgInt ? `About ${fmtMin(st.avgInt)} apart.` : ''; })()}</span><button class="linkish" data-goto="body" data-focus="contractions">Open</button></div>` : ''}
-    ${nextHTML}${apptHTML}${past ? '' : feedCard() + insCard() + growCard() + hospCard() + todoHTML()}${calHTML}
+    ${nextHTML}${apptHTML}${past ? '' : (state.meta.feedSession ? feedCard() + reportCard() : reportCard() + feedCard()) + insCard() + growCard() + hospCard() + todoHTML()}${calHTML}
     <h2>Daily goals</h2>
     <div class="tasks">${tasksHTML || `<div class="empty">No goals yet. Add some in More.</div>`}</div>`;
 }
@@ -1060,7 +1065,7 @@ function viewLog(){
       <button data-mode="eat" aria-pressed="${logMode==='eat'}">Food</button>
       <button data-mode="move" aria-pressed="${logMode==='move'}">Move</button>
       <button data-mode="feel" aria-pressed="${logMode==='feel'}">Feel</button>
-      <button data-mode="baby" aria-pressed="${logMode==='baby'}">Feeds</button>
+      <button data-mode="baby" aria-pressed="${logMode==='baby'}">Baby</button>
     </div>`;
   const k = activeKey(), past = isPast();
   const head = `${pinGate()}<header class="top"><h1>Log</h1></header>${dayNav()}${tabs}`;
@@ -1222,41 +1227,102 @@ function viewBody(){
 /* ==================================================================
    Feedings (each feed is stored on the day it started; syncs between phones)
 ================================================================== */
-let feedForm = null, feedEdit = null, bottleOz = 2;
+let feedForm = null, feedEdit = null, careEdit = null, careForm = null, bottleOz = 2, reportHours = 12;
 const who = () => lsGet(LS_WHO) || '';
+const LS_SEEN = 'for-two-seen';
+let seenMark = Number(lsGet(LS_SEEN) || 0);
 function showFeeds(){
   if(H().info.birthDate) return true;
   const p = pregnancy();
   return !!(p && !p.invalid && p.daysLeft <= 21);
 }
+const CARE = {
+  wet:   {icon:'💧', label:'Wet diaper', chip:'Wet'},
+  dirty: {icon:'💩', label:'Dirty diaper', chip:'Dirty'},
+  both:  {icon:'💧💩', label:'Wet and dirty diaper', chip:'Both'},
+  burp:  {icon:'🫧', label:'Burped', chip:'Burped'},
+  noburp:{icon:'🫧', label:'Didn’t burp', chip:'No burp'},
+  spit:  {icon:'💦', label:'Spit up', chip:'Spit up'},
+  sleep: {icon:'😴', label:'Fell asleep', chip:'Asleep'},
+  wake:  {icon:'👀', label:'Woke up', chip:'Awake'},
+  vitd:  {icon:'☀️', label:'Vitamin D drop', chip:'Vitamin D'},
+  gas:   {icon:'💨', label:'Gas drops', chip:'Gas drops'},
+  tummy: {icon:'🧸', label:'Tummy time', chip:'Tummy time'},
+  bath:  {icon:'🛁', label:'Bath', chip:'Bath'},
+  fussy: {icon:'😣', label:'Fussy or crying', chip:'Fussy'},
+  temp:  {icon:'🌡️', label:'Temperature', chip:'Temp', ask:'temp'},
+  note:  {icon:'📝', label:'Note', chip:'Note', ask:'note'}
+};
+const isDiaper = t => t === 'wet' || t === 'dirty' || t === 'both';
+function daysBack(n){ const out = []; for(let i = 0; i < n; i++){ const d = new Date(); d.setDate(d.getDate() - i); out.push(keyOf(d)); } return out; }
 function recentFeeds(n = 3){
+  return daysBack(n).flatMap(k => state.days[k]?.feeds || []).sort((a, b) => b.ts - a.ts);
+}
+// Every feed and care entry between two times, newest first.
+function babyEntries(from, to = Date.now(), keys = daysBack(3)){
   const out = [];
-  for(let i = 0; i < n; i++){ const d = new Date(); d.setDate(d.getDate() - i); (state.days[keyOf(d)]?.feeds || []).forEach(f => out.push(f)); }
-  return out.sort((a, b) => b.ts - a.ts);
+  keys.forEach(k => {
+    (state.days[k]?.feeds || []).forEach(f => out.push({kind:'feed', k, ...f}));
+    (state.days[k]?.care || []).forEach(c => out.push({kind:'care', k, ...c}));
+  });
+  return out.filter(e => e.ts >= from && e.ts <= to).sort((a, b) => b.ts - a.ts);
 }
 function fmtAgo(ms){
   const m = Math.max(0, Math.round(ms / 60000));
   return m < 60 ? `${m} min` : `${Math.floor(m/60)}h ${pad(m%60)}m`;
 }
-function feedSides(f){ return f.type !== 'breast' ? '' : f.l && f.r ? 'Both sides' : f.l ? 'Left' : f.r ? 'Right' : (f.side === 'L' ? 'Left' : f.side === 'R' ? 'Right' : 'Breast'); }
-function feedDesc(f){
-  if(f.type === 'bottle') return `Bottle, ${f.oz || '?'} oz ${f.milk === 'formula' ? 'formula' : 'breast milk'}`;
-  const mins = Math.round(((f.l || 0) + (f.r || 0)) / 60) || f.min || 0;
-  const parts = f.l && f.r ? `L ${Math.round(f.l/60)} + R ${Math.round(f.r/60)} min` : `${mins} min`;
-  return `Nursed, ${feedSides(f)}, ${parts}`;
+function feedSides(f){ return f.type !== 'breast' ? '' : f.l && f.r ? 'both sides' : f.l ? 'left' : f.r ? 'right' : 'breast'; }
+function feedMins(f){ return f.type === 'breast' ? Math.round(((f.l || 0) + (f.r || 0)) / 60) : (Number(f.min) || 0); }
+function feedEnd(f){ return f.end || (feedMins(f) ? f.ts + feedMins(f) * 60000 : 0); }
+function feedTitle(f){
+  return f.type === 'bottle' ? `Bottle, ${f.oz || '?'} oz ${f.milk === 'formula' ? 'formula' : 'breast milk'}` : `Nursed, ${feedSides(f)}`;
+}
+function feedDetail(f){
+  const mins = feedMins(f), end = feedEnd(f);
+  const range = end && end - f.ts >= 60000 ? `${fmtClock(f.ts)}–${fmtClock(end)}` : `Started ${fmtClock(f.ts)}`;
+  const split = f.type === 'breast' && f.l && f.r ? ` (L ${Math.round(f.l/60)}, R ${Math.round(f.r/60)})` : '';
+  return `${range}${mins ? ` · ${mins} min${split}` : ''}`;
+}
+function feedDesc(f){ return `${feedTitle(f)}${feedMins(f) ? `, ${feedMins(f)} min` : ''}`; }
+function careTitle(c){
+  const t = CARE[c.type] || {label:c.type};
+  if(c.type === 'temp') return `Temperature ${c.val || '?'}°F`;
+  if(c.type === 'tummy' && c.val) return `Tummy time, ${c.val} min`;
+  if(c.type === 'note') return c.val || 'Note';
+  return t.label;
 }
 function nextSide(){
   const last = recentFeeds(4).find(f => f.type === 'breast');
   if(!last) return null;
-  const ls = last.lastSide || (last.r && !last.l ? 'R' : last.l && !last.r ? 'L' : last.side);
+  const ls = last.lastSide || (last.r && !last.l ? 'R' : last.l && !last.r ? 'L' : null);
   return ls === 'L' ? 'R' : ls === 'R' ? 'L' : null;
 }
 function sessionSecs(sess, side){
   return sess.seg.filter(g => g.side === side).reduce((a, g) => a + ((g.end || Date.now()) - g.start), 0) / 1000;
 }
+function sleepState(){
+  const last = babyEntries(Date.now() - 24*3600*1000).find(e => e.kind === 'care' && (e.type === 'sleep' || e.type === 'wake'));
+  return last && last.type === 'sleep' ? last : null;
+}
+function longestSleep(from){
+  const ev = babyEntries(from - 12*3600*1000).filter(e => e.kind === 'care' && (e.type === 'sleep' || e.type === 'wake')).reverse();
+  let best = 0, start = null;
+  ev.forEach(e => { if(e.type === 'sleep') start = e.ts; else if(start){ if(e.ts >= from) best = Math.max(best, e.ts - Math.max(start, from)); start = null; } });
+  if(start) best = Math.max(best, Date.now() - Math.max(start, from));
+  return best;
+}
+function dayOfLife(){
+  const b = H().info.birthDate; if(!b) return null;
+  return Math.round((parseKey(todayKey()) - parseKey(b)) / 86400000) + 1;
+}
+// Daily diaper benchmarks from the Baby care guide.
+function diaperGoal(dol){
+  if(!dol || dol < 1) return null;
+  return dol === 1 ? {wet:1, dirty:'1–2'} : dol === 2 ? {wet:2, dirty:'2–3'} : dol === 3 ? {wet:3, dirty:'3'} : dol === 4 ? {wet:4, dirty:'3–4'} : {wet:6, dirty:'3–4'};
+}
 function whoPicker(){
   if(who()) return '';
-  return `<div class="mt"><p class="small muted">Who uses this phone? Feeds get labeled with your name.</p>
+  return `<div class="mt"><p class="small muted">Who uses this phone? Everything you log gets your name.</p>
     <div class="row mt"><button class="btn ghost" data-setwho="Christina" type="button">Christina</button><button class="btn ghost" data-setwho="Viet" type="button">Viet</button></div></div>`;
 }
 function feedFormHTML(){
@@ -1266,21 +1332,40 @@ function feedFormHTML(){
       <h3>Bottle</h3>
       <div class="chips">${[1,1.5,2,2.5,3,3.5,4,5].map(o => `<button class="chip" data-boz="${o}" aria-pressed="${bottleOz===o}">${o} oz</button>`).join('')}</div>
       <div class="row"><select id="fb-milk" aria-label="Milk"><option value="breast">Breast milk</option><option value="formula">Formula</option></select>
-        <input type="time" id="fb-time" value="${hhmm}" aria-label="Time"></div>
+        <label class="field">Started<input type="time" id="fb-time" value="${hhmm}"></label>
+        <label class="field">Minutes<input type="number" id="fb-min" min="0" inputmode="numeric" placeholder="e.g. 15"></label></div>
       <div class="row"><button class="btn ghost" data-feedcancel="1" type="button">Cancel</button><button class="btn" data-feedsave="bottle" type="button">Save bottle</button></div></div>`;
   }
   if(feedForm === 'past'){
-    const now = new Date(); now.setMinutes(now.getMinutes() - 30);
-    const dt = `${keyOf(now)}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const base = isPast() ? parseKey(activeKey()) : new Date();
+    if(isPast()) base.setHours(12, 0); else base.setMinutes(base.getMinutes() - 30);
+    const dt = `${keyOf(base)}T${pad(base.getHours())}:${pad(base.getMinutes())}`;
     return `<div class="card form mt" style="background:var(--surface-2)">
       <h3>Log a past feed</h3>
       <label class="field">Started<input type="datetime-local" id="fp-time" value="${dt}" max="${keyOf(new Date())}T23:59"></label>
-      <div class="row"><select id="fp-type" aria-label="Type"><option value="L">Nursed, left</option><option value="R">Nursed, right</option><option value="B">Nursed, both</option><option value="bottle">Bottle</option></select>
-        <input type="number" id="fp-amt" min="0" step="0.5" inputmode="decimal" placeholder="Minutes or oz" aria-label="Minutes, or ounces for a bottle"></div>
+      <select id="fp-type" aria-label="Type"><option value="L">Nursed, left</option><option value="R">Nursed, right</option><option value="B">Nursed, both sides</option><option value="bottle">Bottle</option></select>
+      <div class="row"><label class="field">Minutes<input type="number" id="fp-min" min="0" inputmode="numeric" placeholder="How long"></label>
+        <label class="field">Ounces (bottle)<input type="number" id="fp-oz" min="0" step="0.5" inputmode="decimal"></label></div>
       <div class="row"><button class="btn ghost" data-feedcancel="1" type="button">Cancel</button><button class="btn" data-feedsave="past" type="button">Save feed</button></div></div>`;
   }
   return '';
 }
+function careFormHTML(){
+  if(!careForm) return '';
+  const t = CARE[careForm];
+  return `<div class="card form mt" style="background:var(--surface-2)"><h3>${t.icon} ${t.label}</h3>
+    ${careForm === 'temp' ? `<input type="number" id="cf-val" step="0.1" min="90" max="110" inputmode="decimal" placeholder="°F, e.g. 98.6" aria-label="Temperature in °F">
+      <p class="small muted">Under 3 months, a rectal temperature of 100.4°F or higher means call the pediatrician right away.</p>`
+    : careForm === 'tummy' ? `<input type="number" id="cf-val" min="1" inputmode="numeric" placeholder="Minutes" aria-label="Minutes">`
+    : `<textarea id="cf-val" placeholder="e.g. Cluster feeding 9–11 PM, slept great after the bath" aria-label="Note"></textarea>`}
+    <div class="row"><button class="btn ghost" data-carecancel="1" type="button">Cancel</button><button class="btn" data-caresave="${careForm}" type="button">Save</button></div></div>`;
+}
+function careChips(){
+  const asleep = sleepState();
+  const order = ['wet','dirty','both','burp','spit', asleep ? 'wake' : 'sleep','vitd','gas','fussy','tummy','bath','temp','note'];
+  return `<div class="chips mt">${order.map(t => `<button class="chip" data-care="${t}">${CARE[t].icon} ${CARE[t].chip}</button>`).join('')}</div>`;
+}
+// The control card: nursing timer, bottles, and one-tap care logging.
 function feedCard(){
   if(!showFeeds()) return '';
   const sess = state.meta.feedSession;
@@ -1288,19 +1373,19 @@ function feedCard(){
     const cur = sess.seg[sess.seg.length - 1];
     return `<div class="card mt feed-card"><div class="top"><h3>Nursing now</h3><span class="feed-side">${cur.side === 'L' ? 'Left' : 'Right'}</span></div>
       <div class="feed-live mt" id="feed-live">${fmtDur(Date.now() - sess.start)}</div>
-      <p class="small muted" id="feed-split">Left ${fmtDur(sessionSecs(sess,'L')*1000)} · Right ${fmtDur(sessionSecs(sess,'R')*1000)}${sess.by ? ` · started by ${esc(sess.by)}` : ''}</p>
+      <p class="small muted" id="feed-split">Started ${fmtClock(sess.start)} · Left ${fmtDur(sessionSecs(sess,'L')*1000)} · Right ${fmtDur(sessionSecs(sess,'R')*1000)}${sess.by ? ` · ${esc(sess.by)}` : ''}</p>
       <div class="feed-btns"><button class="btn ghost" data-feedswitch="1" type="button">Switch to ${cur.side === 'L' ? 'right' : 'left'}</button><button class="btn" data-feedstop="1" type="button">Done, save</button></div>
       <button class="linkish mt" data-feeddiscard="1" type="button">Discard this feed</button></div>`;
   }
-  const last = recentFeeds()[0], ns = nextSide();
+  const last = recentFeeds()[0], ns = nextSide(), asleep = sleepState();
   const ago = last ? Date.now() - last.ts : 0, late = last && ago > 3*3600*1000;
-  const todayN = (state.days[todayKey()]?.feeds || []).length;
-  return `<div class="card mt feed-card"><div class="top"><h3>Feedings</h3><button class="linkish" data-feedlog="1">Log</button></div>
-    ${last ? `<div class="feed-last ${late ? 'late' : ''}"><b>${fmtAgo(ago)} ago</b>
-      <span class="small muted">${fmtClock(last.ts)} · ${esc(feedDesc(last))}${last.by ? ` · ${esc(last.by)}` : ''}</span></div>
-      <p class="small mt">${ns ? `Start on the <b>${ns === 'L' ? 'left' : 'right'}</b> next. ` : ''}${todayN} feed${todayN === 1 ? '' : 's'} today (8–12 a day is typical).</p>
+  return `<div class="card mt feed-card"><div class="top"><h3>Log for Xander</h3><button class="linkish" data-feedlog="1">Full log</button></div>
+    ${last ? `<div class="feed-last ${late ? 'late' : ''}"><b>Last feed ${fmtAgo(ago)} ago</b>
+      <span class="small muted">${esc(feedTitle(last))} · ${feedDetail(last)}${last.by ? ` · ${esc(last.by)}` : ''}</span></div>
+      ${ns ? `<p class="small mt">Start on the <b>${ns === 'L' ? 'left' : 'right'}</b> next.</p>` : ''}
       ${late ? `<p class="small" style="color:var(--caution);font-weight:600;margin-top:4px">Over 3 hours. Until he’s back to birth weight, wake him to feed after 3 hours during the day or 4 at night.</p>` : ''}`
-    : `<p class="small muted mt">No feeds logged yet. Tap a side when he latches; the timer runs on both phones.</p>`}
+    : `<p class="small muted mt">Tap a side when he latches. The timer shows on both phones.</p>`}
+    ${asleep ? `<p class="small mt">😴 Asleep since ${fmtClock(asleep.ts)} (${fmtAgo(Date.now() - asleep.ts)})</p>` : ''}
     ${whoPicker()}
     <div class="feed-btns">
       <button class="btn ${ns === 'L' ? '' : 'ghost'}" data-feedstart="L" type="button">Nurse left</button>
@@ -1308,34 +1393,93 @@ function feedCard(){
       <button class="btn ghost" data-feedform="bottle" type="button">Bottle</button>
       <button class="btn ghost" data-feedform="past" type="button">Past feed</button>
     </div>
-    ${feedFormHTML()}</div>`;
+    ${feedFormHTML()}
+    ${careChips()}
+    ${careFormHTML()}</div>`;
 }
-function feedEditForm(f){
-  const t = new Date(f.ts), hhmm = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+function entryRow(e, showNew = true){
+  const fresh = showNew && e.by && e.by !== who() && e.ts > seenMark;
+  const icon = e.kind === 'feed' ? (e.type === 'bottle' ? '🍼' : '🤱') : (CARE[e.type]?.icon || '•');
+  const title = e.kind === 'feed' ? feedTitle(e) : careTitle(e);
+  const sub = e.kind === 'feed' ? feedDetail(e) : fmtClock(e.ts);
+  const hot = e.kind === 'care' && e.type === 'temp' && Number(e.val) >= 100.4;
+  return `<li${hot ? ' style="border-color:var(--avoid)"' : ''}><span class="when">${fmtClock(e.ts)}${fresh ? '<b class="newdot" aria-label="new"></b>' : ''}</span>
+    <button class="what" data-${e.kind === 'feed' ? 'feededit' : 'careedit'}="${e.id}" data-k="${e.k}">${icon} ${esc(title)}<span>${e.kind === 'feed' ? `${sub} · ` : ''}${e.by ? esc(e.by) : ''}</span></button></li>`;
+}
+// The morning report: what happened while you were away.
+function reportCard(){
+  if(!showFeeds()) return '';
+  const from = Date.now() - reportHours*3600*1000, ents = babyEntries(from);
+  if(!ents.length && !babyEntries(Date.now() - 48*3600*1000).length) return '';
+  const feeds = ents.filter(e => e.kind === 'feed'), care = ents.filter(e => e.kind === 'care');
+  const nurseMin = feeds.filter(f => f.type === 'breast').reduce((a, f) => a + feedMins(f), 0);
+  const oz = feeds.filter(f => f.type === 'bottle').reduce((a, f) => a + (Number(f.oz) || 0), 0);
+  const wet = care.filter(c => c.type === 'wet' || c.type === 'both').length, dirty = care.filter(c => c.type === 'dirty' || c.type === 'both').length;
+  const sleep = longestSleep(from);
+  const fresh = ents.filter(e => e.by && e.by !== who() && e.ts > seenMark);
+  const others = [...new Set(fresh.map(e => e.by))];
+  const asc = [...feeds].reverse(), gaps = asc.slice(1).map((f, i) => f.ts - asc[i].ts), maxGap = Math.max(0, ...gaps);
+  const fever = care.find(c => c.type === 'temp' && Number(c.val) >= 100.4);
+  const dol = dayOfLife(), goal = diaperGoal(dol);
+  const todayCare = (state.days[todayKey()]?.care || []);
+  const tWet = todayCare.filter(c => c.type === 'wet' || c.type === 'both').length, tDirty = todayCare.filter(c => c.type === 'dirty' || c.type === 'both').length;
+  return `<div class="card mt"><div class="top"><h3>Baby report</h3>
+      <div class="seg-ctl tight" role="group" aria-label="Time range" style="margin:0;width:auto">${[12,24].map(h => `<button data-rephrs="${h}" aria-pressed="${reportHours===h}" style="padding:6px 10px">${h}h</button>`).join('')}</div></div>
+    ${fresh.length ? `<p class="small mt" style="color:var(--violet);font-weight:600">${fresh.length} new from ${esc(others.join(' and '))} since you last checked</p>` : ''}
+    ${fever ? `<div class="urgent" role="alert"><p><strong>${fever.val}°F at ${fmtClock(fever.ts)}.</strong> Under 3 months, call the pediatrician right away for 100.4°F or higher.</p></div>` : ''}
+    <div class="feed-sum">
+      <div><b>${feeds.length}</b><small>feeds${nurseMin ? ` · ${nurseMin} min` : ''}${oz ? ` · ${Math.round(oz*10)/10} oz` : ''}</small></div>
+      <div><b>${wet}<span class="small">💧</span> ${dirty}<span class="small">💩</span></b><small>wet · dirty</small></div>
+      <div><b>${sleep ? fmtAgo(sleep) : '–'}</b><small>longest sleep</small></div>
+    </div>
+    ${goal ? `<p class="small mt">Day ${dol}: ${tWet} of ${goal.wet}${dol >= 5 ? '+' : ''} wet and ${tDirty} of ${goal.dirty} dirty diapers today.</p>` : ''}
+    ${maxGap > 4*3600*1000 ? `<p class="small" style="color:var(--caution);font-weight:600;margin-top:4px">Longest gap between feeds: ${fmtAgo(maxGap)}.</p>` : ''}
+    ${ents.length ? `<ul class="list mt compact">${ents.slice(0, 15).map(e => entryRow(e)).join('')}</ul>
+      ${ents.length > 15 ? `<button class="linkish mt" data-feedlog="1">See all ${ents.length} in the log</button>` : ''}`
+    : `<p class="small muted mt">Nothing logged in the last ${reportHours} hours.</p>`}</div>`;
+}
+function feedEditForm(e){
+  const t = new Date(e.ts), hhmm = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
   return `<li class="edit-form">
-    <div class="row"><label class="field">Time<input type="time" id="fe-time" value="${hhmm}"></label>
-    ${f.type === 'bottle' ? `<label class="field">Ounces<input type="number" id="fe-oz" min="0" step="0.5" inputmode="decimal" value="${f.oz || ''}"></label>`
-      : `<label class="field">Left min<input type="number" id="fe-l" min="0" inputmode="numeric" value="${Math.round((f.l||0)/60) || ''}"></label><label class="field">Right min<input type="number" id="fe-r" min="0" inputmode="numeric" value="${Math.round((f.r||0)/60) || ''}"></label>`}</div>
-    <div class="row"><button class="btn ghost" data-feededitcancel="1" type="button">Cancel</button><button class="btn danger" data-feeddel="${f.id}" type="button">Delete</button><button class="btn" data-feededitsave="${f.id}" type="button">Save</button></div></li>`;
+    <div class="row"><label class="field">Started<input type="time" id="fe-time" value="${hhmm}"></label>
+    ${e.type === 'bottle' ? `<label class="field">Ounces<input type="number" id="fe-oz" min="0" step="0.5" inputmode="decimal" value="${e.oz || ''}"></label><label class="field">Minutes<input type="number" id="fe-min" min="0" inputmode="numeric" value="${e.min || ''}"></label>`
+      : `<label class="field">Left min<input type="number" id="fe-l" min="0" inputmode="numeric" value="${Math.round((e.l||0)/60) || ''}"></label><label class="field">Right min<input type="number" id="fe-r" min="0" inputmode="numeric" value="${Math.round((e.r||0)/60) || ''}"></label>`}</div>
+    <div class="row"><button class="btn ghost" data-feededitcancel="1" type="button">Cancel</button><button class="btn danger" data-feeddel="${e.id}" data-k="${e.k}" type="button">Delete</button><button class="btn" data-feededitsave="${e.id}" data-k="${e.k}" type="button">Save</button></div></li>`;
+}
+function careEditForm(e){
+  const t = new Date(e.ts), hhmm = `${pad(t.getHours())}:${pad(t.getMinutes())}`, ask = CARE[e.type]?.ask || (e.type === 'tummy' ? 'tummy' : '');
+  return `<li class="edit-form"><b>${CARE[e.type]?.icon || ''} ${esc(CARE[e.type]?.label || e.type)}</b>
+    <div class="row"><label class="field">Time<input type="time" id="ce-time" value="${hhmm}"></label>
+      ${ask === 'temp' ? `<label class="field">°F<input type="number" id="ce-val" step="0.1" inputmode="decimal" value="${esc(e.val || '')}"></label>` : ask === 'tummy' ? `<label class="field">Minutes<input type="number" id="ce-val" inputmode="numeric" value="${esc(e.val || '')}"></label>` : ''}</div>
+    ${ask === 'note' ? `<textarea id="ce-val">${esc(e.val || '')}</textarea>` : ''}
+    <div class="row"><button class="btn ghost" data-feededitcancel="1" type="button">Cancel</button><button class="btn danger" data-caredel="${e.id}" data-k="${e.k}" type="button">Delete</button><button class="btn" data-careeditsave="${e.id}" data-k="${e.k}" type="button">Save</button></div></li>`;
 }
 function viewFeedLog(){
-  const k = activeKey(), feeds = [...(state.days[k]?.feeds || [])].sort((a, b) => b.ts - a.ts);
+  const k = activeKey(), d0 = parseKey(k), from = d0.getTime(), to = from + 86400000 - 1;
+  const ents = babyEntries(from, to, [k]);
+  const feeds = ents.filter(e => e.kind === 'feed'), care = ents.filter(e => e.kind === 'care');
   const oz = feeds.filter(f => f.type === 'bottle').reduce((a, f) => a + (Number(f.oz) || 0), 0);
+  const nurse = feeds.filter(f => f.type === 'breast').reduce((a, f) => a + feedMins(f), 0);
   const asc = [...feeds].reverse(), gaps = asc.slice(1).map((f, i) => f.ts - asc[i].ts);
   const avg = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : 0;
+  const wet = care.filter(c => c.type === 'wet' || c.type === 'both').length, dirty = care.filter(c => c.type === 'dirty' || c.type === 'both').length;
   return `${isPast() ? '' : feedCard()}
-    <div class="feed-sum"><div><b>${feeds.length}</b><small>feeds</small></div><div><b>${avg ? fmtAgo(avg) : '–'}</b><small>average gap</small></div><div><b>${oz ? Math.round(oz*10)/10 : '–'}</b><small>oz by bottle</small></div></div>
-    <h2>${dayLabel(k)}’s feeds</h2>
+    <div class="feed-sum mt"><div><b>${feeds.length}</b><small>feeds${nurse ? ` · ${nurse} min` : ''}${oz ? ` · ${Math.round(oz*10)/10} oz` : ''}</small></div><div><b>${avg ? fmtAgo(avg) : '–'}</b><small>average gap</small></div><div><b>${wet}💧 ${dirty}💩</b><small>wet · dirty</small></div></div>
+    <h2>${dayLabel(k)}</h2>
     ${isPast() ? feedFormHTML() + `<div class="row"><button class="btn ghost" data-feedform="past" type="button" style="flex:1">Add a feed to this day</button></div>` : ''}
-    ${feeds.length ? `<ul class="list mt">${feeds.map(f => f.id === feedEdit ? feedEditForm(f) : `<li>
-      <span class="when">${fmtClock(f.ts)}</span>
-      <button class="what" data-feededit="${f.id}">${esc(feedDesc(f))}<span>${f.by ? `${esc(f.by)} · ` : ''}Tap to edit</span></button></li>`).join('')}</ul>`
-    : `<div class="empty mt">No feeds logged ${isPast() ? 'that day' : 'yet today'}.</div>`}`;
+    ${ents.length ? `<ul class="list mt">${ents.map(e => (e.kind === 'feed' && e.id === feedEdit) ? feedEditForm(e) : (e.kind === 'care' && e.id === careEdit) ? careEditForm(e) : entryRow(e, false)).join('')}</ul>`
+    : `<div class="empty mt">Nothing logged ${isPast() ? 'that day' : 'yet today'}.</div>`}`;
 }
 function addFeed(f){
-  const d = new Date(f.ts), k = keyOf(d);
+  const k = keyOf(new Date(f.ts));
   day(k).feeds.push({id:uid(), by:who(), ...f});
   touchDay(k);
+}
+function addCare(type, val){
+  const k = todayKey(), entry = {id:uid(), ts:Date.now(), type, by:who()};
+  if(val !== undefined && val !== '') entry.val = val;
+  day(k).care.push(entry); touchDay(k);
+  return {k, entry};
 }
 
 /* ==================================================================
@@ -2295,10 +2439,11 @@ $('#app').addEventListener('click', async e => {
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
   if(ds.setwho){ lsSet(LS_WHO, ds.setwho); render(); toast(`This phone is ${ds.setwho}’s`); return; }
-  if(ds.feedlog){ tab = 'log'; logMode = 'baby'; render(); window.scrollTo(0,0); return; }
+  if(ds.feedlog){ tab = 'log'; logMode = 'baby'; viewKey = null; render(); window.scrollTo(0,0); return; }
+  if(ds.rephrs){ reportHours = Number(ds.rephrs); render(); return; }
   if(ds.feedstart){
     state.meta.feedSession = {id:uid(), start:Date.now(), by:who(), seg:[{side:ds.feedstart, start:Date.now(), end:null}]};
-    feedForm = null; touchMeta(); render(); if(navigator.vibrate) navigator.vibrate(30); return;
+    feedForm = null; careForm = null; touchMeta(); render(); if(navigator.vibrate) navigator.vibrate(30); return;
   }
   if(ds.feedswitch){
     const sess = state.meta.feedSession; if(!sess) return;
@@ -2312,38 +2457,75 @@ $('#app').addEventListener('click', async e => {
     const l = Math.round(sessionSecs(sess, 'L')), r = Math.round(sessionSecs(sess, 'R'));
     state.meta.feedSession = null; touchMeta();
     addFeed({ts:sess.start, end:Date.now(), type:'breast', l, r, lastSide: sess.seg[sess.seg.length - 1].side, by: sess.by || who()});
-    render(); toast(`Saved: ${fmtDur((l + r) * 1000)} nursing`); return;
+    render(); toast(`Saved: ${Math.round((l + r) / 60)} min nursing. Tap Burped, Wet or Dirty below if they happened.`); return;
   }
   if(ds.feeddiscard){ if(confirm('Discard this feed?')){ state.meta.feedSession = null; touchMeta(); render(); } return; }
-  if(ds.feedform){ feedForm = feedForm === ds.feedform ? null : ds.feedform; render(); return; }
+  if(ds.feedform){ feedForm = feedForm === ds.feedform ? null : ds.feedform; careForm = null; render(); return; }
   if(ds.feedcancel){ feedForm = null; render(); return; }
   if(ds.boz){ bottleOz = Number(ds.boz); render(); return; }
   if(ds.feedsave === 'bottle'){
     const [h, m] = (val('fb-time') || '00:00').split(':').map(Number), d = new Date(); d.setHours(h, m, 0, 0);
     if(d > new Date()) d.setDate(d.getDate() - 1);
-    addFeed({ts:d.getTime(), type:'bottle', oz:bottleOz, milk:val('fb-milk') || 'breast'});
+    const min = Math.max(0, Math.round(Number(val('fb-min')) || 0));
+    addFeed({ts:d.getTime(), type:'bottle', oz:bottleOz, milk:val('fb-milk') || 'breast', ...(min ? {min, end:d.getTime() + min*60000} : {})});
     feedForm = null; render(); toast(`Saved: ${bottleOz} oz bottle at ${fmtClock(d.getTime())}`); return;
   }
   if(ds.feedsave === 'past'){
-    const t = new Date(val('fp-time')), type = val('fp-type'), amt = Number(val('fp-amt')) || 0;
+    const t = new Date(val('fp-time')), type = val('fp-type'), min = Math.max(0, Number(val('fp-min')) || 0), oz = Number(val('fp-oz')) || 0;
     if(isNaN(t)){ toast('Pick when it started'); return; }
-    if(type === 'bottle') addFeed({ts:t.getTime(), type:'bottle', oz:amt, milk:'breast'});
-    else { const secs = Math.round(amt * 60); addFeed({ts:t.getTime(), type:'breast', l: type === 'R' ? 0 : (type === 'B' ? secs/2 : secs), r: type === 'L' ? 0 : (type === 'B' ? secs/2 : secs), lastSide: type === 'B' ? 'R' : type}); }
+    if(t.getTime() > Date.now()){ toast('That time is in the future'); return; }
+    if(type === 'bottle') addFeed({ts:t.getTime(), type:'bottle', oz, milk:'breast', ...(min ? {min:Math.round(min), end:t.getTime() + min*60000} : {})});
+    else {
+      const secs = Math.round(min * 60);
+      addFeed({ts:t.getTime(), end: secs ? t.getTime() + secs*1000 : undefined, type:'breast', l: type === 'R' ? 0 : (type === 'B' ? Math.round(secs/2) : secs), r: type === 'L' ? 0 : (type === 'B' ? Math.round(secs/2) : secs), lastSide: type === 'B' ? 'R' : type});
+    }
     feedForm = null; render(); toast(`Feed saved for ${dayLabel(keyOf(t))}`); return;
   }
-  if(ds.feededit){ feedEdit = ds.feededit; render(); return; }
-  if(ds.feededitcancel){ feedEdit = null; render(); return; }
+  if(ds.care){
+    const t = CARE[ds.care];
+    if(t.ask || ds.care === 'tummy'){ careForm = careForm === ds.care ? null : ds.care; feedForm = null; render(); document.getElementById('cf-val')?.focus(); return; }
+    const {k, entry} = addCare(ds.care); render();
+    if(navigator.vibrate) navigator.vibrate(15);
+    toast(`${t.icon} ${t.label} at ${fmtClock(entry.ts)}`, () => { day(k).care = day(k).care.filter(c => c.id !== entry.id); touchDay(k); }); return;
+  }
+  if(ds.carecancel){ careForm = null; render(); return; }
+  if(ds.caresave){
+    const v = val('cf-val'); if(!v){ document.getElementById('cf-val')?.focus(); return; }
+    const type = ds.caresave; addCare(type, v); careForm = null; render();
+    if(type === 'temp' && Number(v) >= 100.4) toast('100.4°F or higher: call the pediatrician now.');
+    else toast(`${CARE[type].icon} Saved`);
+    return;
+  }
+  // Rows in the report or log open their editor in the Log tab on the right day.
+  if(ds.feededit || ds.careedit){
+    const k = ds.k || activeKey();
+    tab = 'log'; logMode = 'baby'; viewKey = k < todayKey() ? k : null;
+    feedEdit = ds.feededit || null; careEdit = ds.careedit || null; render();
+    document.getElementById(ds.feededit ? 'fe-time' : 'ce-time')?.closest('li')?.scrollIntoView({block:'center'}); return;
+  }
+  if(ds.feededitcancel){ feedEdit = null; careEdit = null; render(); return; }
   if(ds.feeddel){
-    const k = activeKey(), d = day(k), i = d.feeds.findIndex(f => f.id === ds.feeddel);
+    const k = ds.k || activeKey(), d = day(k), i = d.feeds.findIndex(f => f.id === ds.feeddel);
     if(i > -1){ const [g] = d.feeds.splice(i, 1); feedEdit = null; touchDay(k); render(); toast('Feed deleted', () => { d.feeds.splice(i, 0, g); touchDay(k); }); }
     return;
   }
+  if(ds.caredel){
+    const k = ds.k || activeKey(), d = day(k), i = d.care.findIndex(c => c.id === ds.caredel);
+    if(i > -1){ const [g] = d.care.splice(i, 1); careEdit = null; touchDay(k); render(); toast('Deleted', () => { d.care.splice(i, 0, g); touchDay(k); }); }
+    return;
+  }
   if(ds.feededitsave){
-    const k = activeKey(), f = day(k).feeds.find(x => x.id === ds.feededitsave); if(!f) return;
+    const k = ds.k || activeKey(), f = day(k).feeds.find(x => x.id === ds.feededitsave); if(!f) return;
     const [h, m] = (val('fe-time') || '00:00').split(':').map(Number), d = parseKey(k); d.setHours(h, m); f.ts = d.getTime();
-    if(f.type === 'bottle') f.oz = Number(val('fe-oz')) || 0;
-    else { f.l = Math.round((Number(val('fe-l')) || 0) * 60); f.r = Math.round((Number(val('fe-r')) || 0) * 60); }
+    if(f.type === 'bottle'){ f.oz = Number(val('fe-oz')) || 0; f.min = Math.round(Number(val('fe-min')) || 0); f.end = f.min ? f.ts + f.min*60000 : undefined; }
+    else { f.l = Math.round((Number(val('fe-l')) || 0) * 60); f.r = Math.round((Number(val('fe-r')) || 0) * 60); f.end = f.ts + (f.l + f.r) * 1000; }
     feedEdit = null; touchDay(k); render(); toast('Feed updated'); return;
+  }
+  if(ds.careeditsave){
+    const k = ds.k || activeKey(), c = day(k).care.find(x => x.id === ds.careeditsave); if(!c) return;
+    const [h, m] = (val('ce-time') || '00:00').split(':').map(Number), d = parseKey(k); d.setHours(h, m); c.ts = d.getTime();
+    if(document.getElementById('ce-val')) c.val = val('ce-val');
+    careEdit = null; touchDay(k); render(); toast('Updated'); return;
   }
   if(ds.ctrule){ S().callRule = Number(ds.ctrule); touchMeta(); render(); toast(`Watching for ${ds.ctrule}-1-1`); return; }
   if(ds.ctdel){
@@ -2575,7 +2757,7 @@ setInterval(() => {
   const ks = state.meta.kickSession, el = document.getElementById('kick-elapsed');
   if(ks && el) el.textContent = fmtDur(Date.now() - ks.start);
   const fl = document.getElementById('feed-live'), fsess = state.meta.feedSession;
-  if(fl && fsess){ fl.textContent = fmtDur(Date.now() - fsess.start); const sp = document.getElementById('feed-split'); if(sp) sp.textContent = `Left ${fmtDur(sessionSecs(fsess,'L')*1000)} · Right ${fmtDur(sessionSecs(fsess,'R')*1000)}${fsess.by ? ` · started by ${fsess.by}` : ''}`; }
+  if(fl && fsess){ fl.textContent = fmtDur(Date.now() - fsess.start); const sp = document.getElementById('feed-split'); if(sp) sp.textContent = `Started ${fmtClock(fsess.start)} · Left ${fmtDur(sessionSecs(fsess,'L')*1000)} · Right ${fmtDur(sessionSecs(fsess,'R')*1000)}${fsess.by ? ` · ${fsess.by}` : ''}`; }
   const live = document.getElementById('ct-live'), since = document.getElementById('ct-since');
   if(live || since){
     const sess = ctSession(), run = sess.find(c => !c.end), last = sess[sess.length-1];
@@ -2591,10 +2773,10 @@ setInterval(() => {
 }, 15000);
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if(document.hidden){ flushNote(); hiddenAt = Date.now(); }
-  else { if(viewKey && Date.now() - hiddenAt > 30*60*1000){ viewKey = null; editingLogId = null; } pull(); checkReminders(); }
+  if(document.hidden){ flushNote(); hiddenAt = Date.now(); lsSet(LS_SEEN, String(Date.now())); }
+  else { seenMark = Number(lsGet(LS_SEEN) || 0); if(viewKey && Date.now() - hiddenAt > 30*60*1000){ viewKey = null; editingLogId = null; } pull(); checkReminders(); }
 });
-window.addEventListener('pagehide', flushNote);
+window.addEventListener('pagehide', () => { flushNote(); lsSet(LS_SEEN, String(Date.now())); });
 window.addEventListener('online', () => pull());
 
 render();
