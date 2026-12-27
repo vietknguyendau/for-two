@@ -1,8 +1,10 @@
 # Roadmap
 
-## P0 — before Xander arrives (done except sync activation)
+## Status (2026-12-27): P0–P3 shipped. Sync on (APP_PIN set). Open: Google Calendar sync, AI assistant, per-parent accounts — need approval.
+
+## P0 — before Xander arrives (done)
 Sync audit and hardening · honest sync status · backups and restore · offline shell · labor contacts and logistics · dog care plan · family texts · birth transition with correction · tests and release gates · docs.
-**Blocked:** turning on cloud sync needs Viet to set `APP_PIN`.
+
 
 ## P1 — first two weeks
 - Dad Mode / Mom Mode on Today (per phone, based on `for-two-who`), customizable sections.

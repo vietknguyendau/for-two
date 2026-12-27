@@ -391,6 +391,13 @@ nav button[aria-current="page"]{color:var(--violet)}
 
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 body.night-on{background:#000}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid2 .lbl{margin-top:6px}
+.fund-out{display:grid;grid-template-columns:1fr 1fr;gap:10px}.fund-out div{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px}
+.fund-out b{display:block;font-size:22px}.fund-out span{font-size:12px;color:var(--muted)}
+.fund-t{width:100%;border-collapse:collapse;font-size:13px}.fund-t th,.fund-t td{padding:6px 4px;text-align:right;border-bottom:1px solid var(--line)}.fund-t td:first-child,.fund-t th:first-child{text-align:left}
+.book{padding:8px 2px 40px}.book-h{font-family:var(--serif, Georgia, serif);font-size:34px;margin:18px 0 4px}.book-sub{color:var(--muted);font-size:14px;margin:2px 0 10px}
+.book-img{width:100%;border-radius:14px;margin:8px 0;max-height:420px;object-fit:cover}.book-txt{white-space:pre-wrap;line-height:1.55}.book-sec{margin-top:26px;break-inside:avoid}
+@media print{nav,#syncpill,.noprint,.toast{display:none!important}body{background:#fff;color:#000}.app{padding:0}.book-sub{color:#444}}
 body.night-on nav, body.night-on #syncpill{display:none}
 .night{min-height:100vh;display:flex;flex-direction:column;color:#ff9b85;background:#000;padding:12px 4px 28px;filter:brightness(.85)}
 .nt-top{display:flex;justify-content:space-between;align-items:center;font-size:15px}
@@ -605,14 +612,14 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function freshMeta(){
   return {
     settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:'', ldPhone:'', callRule:5},
-    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, famSent:{}, requests:[], caregiver:null, visitors:[], dogs:{}, momShare:null, updatedAt:0
+    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, famSent:{}, requests:[], caregiver:null, visitors:[], dogs:{}, momShare:null, admin:{}, records:[], memories:[], fund:null, updatedAt:0
   };
 }
 function normalizeMeta(m){
   const f = freshMeta();
   m = m && typeof m === 'object' ? m : {};
   return Object.assign(f, m, {settings:Object.assign(f.settings, m.settings || {})},
-    ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes','contractions','babyGrowth','requests','visitors'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})),
+    ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes','contractions','babyGrowth','requests','visitors','records','memories'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})),
     {grow: (() => {
       const g = m.grow && typeof m.grow === 'object' ? m.grow : {};
       return {done: g.done && typeof g.done === 'object' ? g.done : {}, custom: Array.isArray(g.custom) ? g.custom : []};
@@ -2270,6 +2277,154 @@ function dogsCard(){
 }
 
 /* ==================================================================
+   Paperwork and leave: dates the family confirms, deadlines with sources.
+   ================================================================== */
+// Federal HIPAA special enrollment: employer plans must allow at least 30 days
+// after birth; coverage is retroactive to the birth date. Source: 29 CFR 2590.701-6(b)(3),
+// U.S. Dept. of Labor (checked 2026-12-27). A plan may allow longer; the family can change it.
+const INS_SOURCE = 'Federal rule for employer plans: at least 30 days after birth, coverage back to the birth date (U.S. Dept. of Labor, 29 CFR 2590.701-6). Your plan may allow longer; check your benefits paperwork.';
+// Minnesota Dept. of Health fee table, checked 2026-12-27: $26 first certified copy, $19 each extra at the same time.
+const MN_BC_SOURCE = 'Minnesota birth certificate: $26 for the first certified copy, $19 for each extra ordered at the same time (Minnesota Dept. of Health, checked Dec 2026).';
+function ADM(){ state.meta.admin ||= {}; state.meta.admin.leave ||= {}; return state.meta.admin; }
+function leaveLine(name, s, e){
+  if(!s) return '';
+  const t = parseKey(todayKey()), sd = parseKey(s), ed = e ? parseKey(e) : null;
+  if(t < sd){ const n = Math.round((sd - t) / 86400000); return `<li><span class="what">${name}’s leave<span>Starts ${fmtDate(s)} · in ${n} day${n === 1 ? '' : 's'}</span></span></li>`; }
+  if(ed && t > ed) return '';
+  const day = Math.round((t - sd) / 86400000) + 1, total = ed ? Math.round((ed - sd) / 86400000) + 1 : 0;
+  const left = ed ? Math.round((ed - t) / 86400000) : 0;
+  return `<li><span class="what">${name}’s leave<span>Day ${day}${total ? ` of ${total} · back to work ${fmtDate(e)} (${left} day${left === 1 ? '' : 's'})` : ''}</span></span>${total ? `<div class="bar" style="width:70px"><i style="width:${Math.min(100, Math.round(day / total * 100))}%"></i></div>` : ''}</li>`;
+}
+function leaveCard(){
+  const L = (state.meta.admin || {}).leave || {};
+  const rows = leaveLine(momName(), L.cStart, L.cEnd) + leaveLine('Viet', L.vStart, L.vEnd);
+  return rows ? `<div class="card mt"><div class="top"><h3>Leave</h3><button class="linkish" data-goadmin="1" type="button">Edit</button></div><ul class="list">${rows}</ul></div>` : '';
+}
+function adminCard(){
+  const A = ADM(), L = A.leave, dl = insDeadline();
+  return `<div class="card mt" id="admin"><div class="top"><h3>📋 Paperwork and leave</h3><button class="linkish" data-hosp="paper" type="button">Paperwork checklist</button></div>
+    <div class="lbl">Leave dates (from HR, once confirmed)</div>
+    <div class="grid2">
+      <div><label class="lbl" for="lv-cs">${esc(momName())} starts</label><input id="lv-cs" type="date" data-leave="cStart" value="${esc(L.cStart || '')}"></div>
+      <div><label class="lbl" for="lv-ce">${esc(momName())} back</label><input id="lv-ce" type="date" data-leave="cEnd" value="${esc(L.cEnd || '')}"></div>
+      <div><label class="lbl" for="lv-vs">Viet starts</label><input id="lv-vs" type="date" data-leave="vStart" value="${esc(L.vStart || '')}"></div>
+      <div><label class="lbl" for="lv-ve">Viet back</label><input id="lv-ve" type="date" data-leave="vEnd" value="${esc(L.vEnd || '')}"></div>
+    </div>
+    <div class="lbl mt">Add Xander to health insurance</div>
+    <div class="row" style="align-items:center"><label for="ins-days" class="small" style="flex:1">Days your plan allows after birth</label><input id="ins-days" type="number" min="1" max="120" inputmode="numeric" data-insdays="1" value="${esc(A.insDays || 30)}" style="width:90px"></div>
+    ${dl ? `<p class="small mt"><b>Deadline: ${dl.toLocaleDateString(undefined, {weekday:'short', month:'long', day:'numeric'})}</b></p>` : ''}
+    <p class="muted small">${INS_SOURCE}</p>
+    <p class="muted small">${MN_BC_SOURCE}</p>
+    <p class="muted small">Don’t store Social Security numbers, account numbers or ID photos in this app.</p></div>`;
+}
+
+/* ==================================================================
+   Calendar export (.ics): appointments, leave and deadlines go into
+   the phone's own calendar. Nothing is sent anywhere else.
+   ================================================================== */
+function icsEscape(t){ return String(t || '').replace(/[\\;,]/g, m => '\\' + m).replace(/\n/g, '\\n'); }
+function buildIcs(){
+  const ev = [], stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const day = k => k.replace(/-/g, '');
+  const next = k => { const d = parseKey(k); d.setDate(d.getDate() + 1); return keyOf(d).replace(/-/g, ''); };
+  (state.meta.appts || []).filter(a => a.date >= todayKey()).forEach(a => {
+    if(a.time){ const [h, m] = a.time.split(':'); ev.push([`DTSTART:${day(a.date)}T${h}${m}00`, `DURATION:PT1H`, a.title, a.notes, 'a-' + a.id]); }
+    else ev.push([`DTSTART;VALUE=DATE:${day(a.date)}`, `DTEND;VALUE=DATE:${next(a.date)}`, a.title, a.notes, 'a-' + a.id]);
+  });
+  const L = (state.meta.admin || {}).leave || {};
+  [['cStart', `${momName()}’s leave starts`], ['cEnd', `${momName()} back to work`], ['vStart', 'Viet’s leave starts'], ['vEnd', 'Viet back to work']].forEach(([k, t]) => {
+    if(L[k] && L[k] >= todayKey()) ev.push([`DTSTART;VALUE=DATE:${day(L[k])}`, `DTEND;VALUE=DATE:${next(L[k])}`, t, '', 'l-' + k]);
+  });
+  const dl = insDeadline(); if(dl && keyOf(dl) >= todayKey()) ev.push([`DTSTART;VALUE=DATE:${day(keyOf(dl))}`, `DTEND;VALUE=DATE:${next(keyOf(dl))}`, 'Deadline: add Xander to health insurance', INS_SOURCE, 'ins']);
+  const body = ev.map(([s, e, t, d, id]) => ['BEGIN:VEVENT', `UID:${id}@for-two`, `DTSTAMP:${stamp}`, s, e, `SUMMARY:${icsEscape(t)}`, d ? `DESCRIPTION:${icsEscape(d)}` : '', 'END:VEVENT'].filter(Boolean).join('\r\n'));
+  return {count: ev.length, text: ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//For Two//EN', 'CALSCALE:GREGORIAN', ...body, 'END:VCALENDAR'].join('\r\n')};
+}
+
+/* ==================================================================
+   Xander's health records: entered by the family from the
+   pediatrician's paperwork. No schedules, no advice.
+   ================================================================== */
+const REC_KINDS = [['visit','🩺','Checkup'],['shot','💉','Vaccine'],['ill','🤒','Illness'],['med','💊','Medicine'],['allergy','⚠️','Allergy'],['other','📝','Other']];
+let recForm = null;
+function recordsCard(){
+  const R = (state.meta.records || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const allergies = R.filter(r => r.kind === 'allergy');
+  return `<div class="card mt" id="records"><div class="top"><h3>🩺 Xander’s health records</h3>${R.length ? `<button class="linkish" data-reccopyall="1" type="button">Copy for doctor</button>` : ''}</div>
+    ${allergies.length ? `<p class="small" style="color:var(--caution)"><b>Allergies:</b> ${allergies.map(a => esc(a.title)).join(', ')}</p>` : ''}
+    <div class="chips">${REC_KINDS.map(([k, i, t]) => `<button class="chip" aria-pressed="${recForm === k}" data-recform="${k}" type="button">${i} ${t}</button>`).join('')}</div>
+    ${recForm ? `<div class="mt"><div class="grid2"><div><label class="lbl" for="hr-date">Date</label><input id="hr-date" type="date" value="${todayKey()}"></div>
+      <div><label class="lbl" for="hr-title">${recForm === 'shot' ? 'Vaccine (from the clinic record)' : recForm === 'med' ? 'Medicine and dose (as prescribed)' : 'What'}</label><input id="hr-title" type="text"></div></div>
+      <label class="lbl mt" for="hr-notes">Notes</label><textarea id="hr-notes" rows="2" placeholder="${recForm === 'visit' ? 'Weight, length, what the doctor said' : ''}"></textarea>
+      <div class="row"><button class="btn ghost" data-recform="" type="button">Cancel</button><button class="btn" data-recadd="1" type="button">Save</button></div></div>` : ''}
+    ${R.length ? `<ul class="list mt">${R.slice(0, 40).map(r => { const k = REC_KINDS.find(x => x[0] === r.kind) || REC_KINDS[5]; return `<li><span class="what">${k[1]} ${esc(r.title || k[2])}<span>${r.date ? fmtDate(r.date) : ''}${r.notes ? ' · ' + esc(r.notes) : ''}</span></span><button class="x" data-recdel="${r.id}" aria-label="Delete">×</button></li>`; }).join('')}</ul>`
+      : `<p class="muted small mt">Add checkups, vaccines, illnesses and medicines from the pediatrician’s records. Weight goes in the growth chart.</p>`}
+  </div>`;
+}
+
+/* ==================================================================
+   Memories and memory book.
+   ================================================================== */
+let memForm = false, memPhoto = null, bookOpen = false;
+function memoriesCard(){
+  const M = (state.meta.memories || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  return `<div class="card mt" id="memories"><div class="top"><h3>💜 Memories</h3>${M.length ? `<button class="linkish" data-book="1" type="button">Memory book</button>` : ''}</div>
+    ${memForm ? `<div><div class="grid2"><div><label class="lbl" for="mm-date">Date</label><input id="mm-date" type="date" value="${todayKey()}"></div>
+      <div><label class="lbl" for="mm-title">Title</label><input id="mm-title" type="text" placeholder="First smile, a letter to Xander…"></div></div>
+      <label class="lbl mt" for="mm-text">Story or letter</label><textarea id="mm-text" rows="4"></textarea>
+      <div class="row mt"><label class="btn ghost" style="cursor:pointer;flex:1">${memPhoto ? '✓ Photo added' : '📷 Add a photo'}<input type="file" accept="image/*" data-memphoto="1" hidden></label></div>
+      <div class="row"><button class="btn ghost" data-memcancel="1" type="button">Cancel</button><button class="btn" data-memsave="1" type="button">Save</button></div></div>`
+      : `<button class="btn ghost" data-memnew="1" type="button" style="width:100%">Add a memory or letter</button>`}
+    ${M.length ? `<ul class="list mt">${M.slice(0, 12).map(m => `<li><span class="what">${esc(m.title || 'Memory')}<span>${m.date ? fmtDate(m.date, {month:'short', day:'numeric', year:'numeric'}) : ''}${m.by ? ` · ${esc(m.by)}` : ''}</span></span>${m.photo ? `<img class="thumb" data-photo="${esc(m.photo)}" data-showphoto="${esc(m.photo)}" alt="">` : ''}<button class="x" data-memdel="${m.id}" aria-label="Delete">×</button></li>`).join('')}</ul>` : ''}
+  </div>`;
+}
+function bookView(){
+  const M = (state.meta.memories || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const i = H().info || {};
+  return `<div class="book"><div class="row noprint"><button class="btn ghost" data-book="0" type="button">← Back</button><button class="btn" data-bookprint="1" type="button">Print or save as PDF</button></div>
+    <h1 class="book-h">Xander’s book</h1>
+    ${i.born && i.birthDate ? `<p class="book-sub">Born ${fmtDate(i.birthDate, {weekday:'long', month:'long', day:'numeric', year:'numeric'})}${i.birthTime ? ` at ${esc(i.birthTime)}` : ''}${i.birthHospital ? ` · ${esc(i.birthHospital)}` : ''}</p>` : ''}
+    ${i.birthPhoto ? `<img class="book-img" data-photo="${esc(i.birthPhoto)}" alt="">` : ''}
+    ${i.birthStory ? `<p class="book-txt">${esc(i.birthStory)}</p>` : ''}
+    ${M.map(m => `<section class="book-sec"><h2>${esc(m.title || 'Memory')}</h2><p class="book-sub">${m.date ? fmtDate(m.date, {month:'long', day:'numeric', year:'numeric'}) : ''}${m.by ? ` · ${esc(m.by)}` : ''}</p>${m.photo ? `<img class="book-img" data-photo="${esc(m.photo)}" alt="">` : ''}${m.text ? `<p class="book-txt">${esc(m.text)}</p>` : ''}</section>`).join('')}
+  </div>`;
+}
+
+/* ==================================================================
+   Xander's Future Fund: track balances and see what steady saving
+   could look like. Estimates only. No money moves, no account numbers.
+   ================================================================== */
+function FUND(){ state.meta.fund ||= {accounts: [], monthly: 250, rate: 5}; state.meta.fund.accounts ||= []; return state.meta.fund; }
+function fv(bal, monthly, ratePct, months){
+  const r = ratePct / 100 / 12;
+  if(!r) return bal + monthly * months;
+  const g = Math.pow(1 + r, months);
+  return bal * g + monthly * (g - 1) / r;
+}
+const money = n => '$' + Math.round(n).toLocaleString();
+function fundCard(){
+  const F = FUND(), bal = F.accounts.reduce((a, x) => a + (Number(x.balance) || 0), 0);
+  const born = bornKey() || S().dueDate || todayKey(), at18 = parseKey(born); at18.setFullYear(at18.getFullYear() + 18);
+  const months = Math.max(0, Math.round((at18 - parseKey(todayKey())) / (86400000 * 30.4375)));
+  const proj = m => fv(bal, m, Number(F.rate) || 0, months);
+  return `<div class="card mt" id="fund"><div class="top"><h3>🌱 Xander’s Future Fund</h3><span class="muted small">Estimates only</span></div>
+    ${F.accounts.length ? `<ul class="list">${F.accounts.map(a => `<li><span class="what">${esc(a.name)}<span>${esc(a.kind || '')}${a.asOf ? ` · as of ${fmtDate(a.asOf)}` : ''}</span></span><input type="number" inputmode="decimal" data-fundbal="${a.id}" value="${esc(a.balance ?? '')}" aria-label="Balance" style="width:110px"><button class="x" data-funddel="${a.id}" aria-label="Remove">×</button></li>`).join('')}</ul>` : ''}
+    <div class="row mt"><input id="fd-name" type="text" placeholder="Nickname, e.g. MN 529" style="flex:2"><select id="fd-kind" style="flex:1"><option>529 plan</option><option>Brokerage</option><option>Savings</option><option>Other</option></select></div>
+    <button class="btn ghost mt" data-fundadd="1" type="button" style="width:100%">Add account</button>
+    <div class="lbl mt">If you save each month</div>
+    <div class="chips">${[250, 500].map(m => `<button class="chip" aria-pressed="${Number(F.monthly) === m}" data-fundm="${m}" type="button">$${m}/mo</button>`).join('')}
+      <input type="number" inputmode="decimal" data-fundcustom="1" value="${[250, 500].includes(Number(F.monthly)) ? '' : esc(F.monthly)}" placeholder="Other" aria-label="Other monthly amount" style="width:100px"></div>
+    <div class="lbl mt">Assumed yearly return (not a guarantee)</div>
+    <div class="chips">${[0, 3, 5, 7].map(r => `<button class="chip" aria-pressed="${Number(F.rate) === r}" data-fundr="${r}" type="button">${r}%</button>`).join('')}</div>
+    <div class="fund-out mt">
+      <div><b>${money(proj(Number(F.monthly) || 0))}</b><span>estimated at age 18 (${at18.getFullYear()})</span></div>
+      <div><b>${money(bal + (Number(F.monthly) || 0) * months)}</b><span>what you’d put in, including today’s ${money(bal)}</span></div>
+    </div>
+    <table class="fund-t mt"><tr><th></th>${[0, 3, 5, 7].map(r => `<th>${r}%</th>`).join('')}</tr>
+      ${[250, 500].map(m => `<tr><td>$${m}/mo</td>${[0, 3, 5, 7].map(r => `<td>${money(fv(bal, m, r, months))}</td>`).join('')}</tr>`).join('')}</table>
+    <p class="muted small mt">A simple estimate: same deposit every month, the same return every year, no fees, taxes or inflation. Real returns change year to year and can be negative. This isn’t financial advice, and no money moves from this app. For 529 tax rules, check the plan’s official site or a tax professional.</p></div>`;
+}
+
+/* ==================================================================
    Contractions (interval = start of one to start of the next)
 ================================================================== */
 const HOUR = 3600*1000;
@@ -2689,11 +2844,11 @@ function saveBirth(){
 // Dad Mode and Mom Mode: same app, different order on each phone.
 function modeCards(){
   const live = state.meta.feedSession || state.meta.pumpSession;
-  if(!bornKey()) return helpCard() + insCard() + growCard() + hospCard() + todoHTML();
+  if(!bornKey()) return helpCard() + insCard() + leaveCard() + growCard() + hospCard() + todoHTML();
   if(who() === 'Christina'){
-    return (live ? feedCard() : '') + helpCard() + (live ? '' : feedCard()) + nightButton() + recoveryCard(false) + handoffCard() + reportCard() + insCard() + growCard() + todoHTML();
+    return (live ? feedCard() : '') + helpCard() + (live ? '' : feedCard()) + nightButton() + recoveryCard(false) + handoffCard() + reportCard() + insCard() + leaveCard() + growCard() + todoHTML();
   }
-  return helpCard() + momShareCard() + (live ? feedCard() : '') + handoffCard() + (live ? '' : feedCard()) + nightButton() + householdCard(true) + insCard() + reportCard() + growCard() + hospCard() + todoHTML();
+  return helpCard() + momShareCard() + (live ? feedCard() : '') + handoffCard() + (live ? '' : feedCard()) + nightButton() + householdCard(true) + insCard() + leaveCard() + reportCard() + growCard() + hospCard() + todoHTML();
 }
 function birthCheckCard(){
   const i = H().info;
@@ -2706,7 +2861,7 @@ function birthCheckCard(){
 function momName(){ const n = (S().name || '').trim(); return !n || /^viet$/i.test(n) || (who() && n.toLowerCase() === who().toLowerCase() && who() !== 'Christina') ? 'Christina' : n; }
 function insDeadline(){
   const b = bornKey(); if(!b) return null;
-  const d = parseKey(b); d.setDate(d.getDate() + 30); return d;
+  const d = parseKey(b); d.setDate(d.getDate() + (Number((state.meta.admin || {}).insDays) || 30)); return d;
 }
 function insCard(){
   const dl = insDeadline();
@@ -2992,6 +3147,12 @@ function viewMore(){
     <button class="guide-card" data-grow="now"><span class="gi" aria-hidden="true">🌱</span><span><b>Growing up</b><span>${(() => { const all = growItems(), d = all.filter(it => GS().done[it.id]).length; return `${d} of ${all.length} · milestones and goals from birth to 18`; })()}</span></span></button>
     <h2 id="household">Household</h2>
     ${householdCard(false)}
+    <h2>Xander</h2>
+    ${adminCard()}
+    ${recordsCard()}
+    ${memoriesCard()}
+    ${fundCard()}
+    <h2>Family</h2>
     ${recoveryCard(true)}
     ${dogsCard()}
     ${visitorsView()}
@@ -3003,6 +3164,7 @@ function viewMore(){
 
     <h2>Appointments</h2>
     ${upcoming.length ? `<ul class="list">${upcoming.map(a => apptLi(a)).join('')}</ul>` : `<div class="empty">No upcoming appointments.</div>`}
+    <button class="btn ghost mt" data-ics="1" type="button" style="width:100%">📅 Add appointments, leave and deadlines to my phone calendar</button>
     <div class="card form mt">
       <input type="text" id="a-title" placeholder="e.g. OB checkup, anatomy scan" aria-label="Appointment">
       <div class="row">
@@ -3165,7 +3327,7 @@ async function updateLoop(file){
 
 function render(opts = {}){
   document.body.classList.toggle('night-on', nightOn);
-  $('#app').innerHTML = nightOn ? nightView() : VIEWS[tab]();
+  $('#app').innerHTML = nightOn ? nightView() : bookOpen ? bookView() : VIEWS[tab]();
   const slot = $('#loop-slot');
   if (slot) {
     slot.replaceWith(loopButton);
@@ -3322,6 +3484,39 @@ $('#app').addEventListener('click', async e => {
   if(ds.looktext){ look.text = ds.looktext; saveLook(); render(); return; }
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
+  if(ds.goadmin){ tab = 'more'; hospOpen = false; growOpen = false; openGuide = null; render(); document.getElementById('admin')?.scrollIntoView({block:'start'}); return; }
+  if(ds.ics){
+    const {count, text} = buildIcs(); if(!count){ toast('Nothing upcoming to add yet'); return; }
+    const file = new File([text], 'for-two.ics', {type:'text/calendar'});
+    if(navigator.canShare && navigator.canShare({files:[file]})){ try{ await navigator.share({files:[file]}); return; }catch(err){ if(err && err.name === 'AbortError') return; } }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = 'for-two.ics'; document.body.appendChild(a); a.click(); a.remove();
+    toast(`${count} event${count === 1 ? '' : 's'} ready. Open the file to add them.`); return;
+  }
+  if(ds.recform !== undefined){ recForm = ds.recform || null; render(); document.getElementById('records')?.scrollIntoView({block:'start'}); if(recForm) document.getElementById('hr-title')?.focus(); return; }
+  if(ds.recadd){
+    const title = val('hr-title'); if(!title){ toast('Add what it was'); return; }
+    state.meta.records = [...(state.meta.records || []), {id: uid(), childId:'c1', kind: recForm, date: val('hr-date'), title, notes: val('hr-notes'), by: who()}];
+    recForm = null; touchMeta(); render(); document.getElementById('records')?.scrollIntoView({block:'start'}); toast('Saved'); return;
+  }
+  if(ds.recdel){ const i = (state.meta.records || []).findIndex(r => r.id === ds.recdel); if(i > -1){ const [g] = state.meta.records.splice(i, 1); touchMeta(); render(); toast('Deleted', () => { state.meta.records.push(g); touchMeta(); }); } return; }
+  if(ds.reccopyall){
+    const t = 'Xander – health records\n' + (state.meta.records || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || '')).map(r => `${r.date || ''}  ${(REC_KINDS.find(k => k[0] === r.kind) || REC_KINDS[5])[2]}: ${r.title}${r.notes ? ' – ' + r.notes : ''}`).join('\n');
+    toast(await copyText(t) ? 'Copied' : 'Couldn’t copy on this device'); return;
+  }
+  if(ds.memnew){ memForm = true; memPhoto = null; render(); document.getElementById('memories')?.scrollIntoView({block:'start'}); return; }
+  if(ds.memcancel){ memForm = false; memPhoto = null; render(); return; }
+  if(ds.memsave){
+    const title = val('mm-title'), text = val('mm-text'); if(!title && !text && !memPhoto){ toast('Add a title, story or photo'); return; }
+    state.meta.memories = [...(state.meta.memories || []), {id: uid(), childId:'c1', date: val('mm-date'), title, text, photo: memPhoto, by: who()}];
+    memForm = false; memPhoto = null; touchMeta(); render(); document.getElementById('memories')?.scrollIntoView({block:'start'}); toast('Memory saved 💜'); return;
+  }
+  if(ds.memdel){ if(!confirm('Delete this memory?')) return; state.meta.memories = (state.meta.memories || []).filter(m => m.id !== ds.memdel); touchMeta(); render(); return; }
+  if(ds.book){ bookOpen = ds.book === '1'; render(); window.scrollTo(0,0); return; }
+  if(ds.bookprint){ window.print(); return; }
+  if(ds.fundadd){ const name = val('fd-name'); if(!name){ toast('Give it a nickname'); return; } FUND().accounts.push({id: uid(), name, kind: val('fd-kind'), balance: 0, asOf: todayKey()}); touchMeta(); render(); document.getElementById('fund')?.scrollIntoView({block:'start'}); return; }
+  if(ds.funddel){ FUND().accounts = FUND().accounts.filter(a => a.id !== ds.funddel); touchMeta(); render(); return; }
+  if(ds.fundm){ FUND().monthly = Number(ds.fundm); touchMeta(); render(); document.getElementById('fund')?.scrollIntoView({block:'start'}); return; }
+  if(ds.fundr !== undefined && ds.fundr !== ''){ FUND().rate = Number(ds.fundr); touchMeta(); render(); document.getElementById('fund')?.scrollIntoView({block:'start'}); return; }
   if(ds.night){ nightOn = ds.night === '1'; render(); window.scrollTo(0,0); return; }
   if(ds.ntcare){ addCare(ds.ntcare); render(); if(navigator.vibrate) navigator.vibrate(30); toast(`${CARE[ds.ntcare].label} saved`); return; }
   if(ds.ntoz){ bottleOz = Math.max(0.5, Math.min(8, bottleOz + Number(ds.ntoz))); render(); return; }
@@ -3789,6 +3984,18 @@ $('#app').addEventListener('change', async e => {
       if(c.photo) deletePhoto(c.photo);
       await savePhoto(pid, data); c.photo = pid; touchDay(ds.k); render(); toast('Photo saved');
     }catch(err){ toast('Couldn’t use that photo. Try another.'); }
+    return;
+  }
+  if(ds.leave){ ADM().leave[ds.leave] = el.value; touchMeta(); render(); document.getElementById('admin')?.scrollIntoView({block:'start'}); return; }
+  if(ds.insdays){ const n = Math.round(Number(el.value)); if(n >= 1 && n <= 120){ ADM().insDays = n; touchMeta(); render(); document.getElementById('admin')?.scrollIntoView({block:'start'}); } return; }
+  if(ds.fundbal){ const a = FUND().accounts.find(x => x.id === ds.fundbal); if(a){ a.balance = Math.max(0, Number(el.value) || 0); a.asOf = todayKey(); touchMeta(); render(); document.getElementById('fund')?.scrollIntoView({block:'start'}); } return; }
+  if(ds.fundcustom){ const n = Number(el.value); if(n >= 0){ FUND().monthly = n; touchMeta(); render(); document.getElementById('fund')?.scrollIntoView({block:'start'}); } return; }
+  if(ds.memphoto){
+    const file = el.files && el.files[0]; if(!file) return;
+    const keep = {d: val('mm-date'), t: val('mm-title'), x: val('mm-text')};
+    try{ const data = await compressImage(file, 1080, 0.7), pid = 'p-' + uid(); await savePhoto(pid, data); memPhoto = pid; render();
+      const f = (id, v) => { const e = document.getElementById(id); if(e) e.value = v; }; f('mm-date', keep.d); f('mm-title', keep.t); f('mm-text', keep.x); toast('Photo added'); }
+    catch(err){ toast('Couldn’t use that photo. Try another.'); }
     return;
   }
   if(ds.dogprep){ state.meta.dogs ||= {}; state.meta.dogs.done ||= {}; state.meta.dogs.done[ds.dogprep] = el.checked; touchMeta(); render(); document.getElementById('dogs')?.scrollIntoView({block:'center'}); return; }

@@ -73,6 +73,20 @@ try{
   check('private recovery notes never reach the server', server.includes('"Sleep"') && !server.includes('private note xyz'));
   await V.pg.click('nav [data-tab="more"]'); await V.pg.click('[data-dogprep="never"]');
   check('dog checklist saves', await V.pg.evaluate('state.meta.dogs.done.never === true'));
+  // P2/P3: admin, calendar, records, memories, fund
+  await V.pg.fill('#lv-cs', new Date().toISOString().slice(0,10)); await V.pg.press('#lv-cs', 'Tab'); await V.pg.waitForTimeout(150);
+  await V.pg.fill('#ins-days', '31'); await V.pg.press('#ins-days', 'Tab'); await V.pg.waitForTimeout(150);
+  check('leave date and plan days save', await V.pg.evaluate("!!state.meta.admin.leave.cStart && state.meta.admin.insDays === 31"));
+  const ics = await V.pg.evaluate('buildIcs()');
+  check('calendar file includes the insurance deadline', ics.text.includes('BEGIN:VCALENDAR') && ics.text.includes('health insurance'));
+  await V.pg.click('[data-recform="shot"]'); await V.pg.fill('#hr-title', 'Hep B'); await V.pg.click('[data-recadd]');
+  await V.pg.click('[data-memnew]'); await V.pg.fill('#mm-title', 'First bath'); await V.pg.fill('#mm-text', 'He hated it'); await V.pg.click('[data-memsave]');
+  await V.pg.fill('#fd-name', 'MN 529'); await V.pg.click('[data-fundadd]'); await V.pg.click('[data-fundm="500"]');
+  await V.pg.waitForTimeout(1500); await C.pg.evaluate('pull()'); await C.pg.waitForTimeout(800);
+  check('records, memories and fund sync to the other phone', await C.pg.evaluate("state.meta.records.some(r => r.title === 'Hep B') && state.meta.memories.some(m => m.title === 'First bath') && state.meta.fund.monthly === 500"));
+  check('fund math matches the formula', await V.pg.evaluate("Math.abs(fv(1000, 250, 6, 12) - (1000*Math.pow(1.005,12) + 250*(Math.pow(1.005,12)-1)/0.005)) < 0.01 && fv(0, 100, 0, 12) === 1200"));
+  await V.pg.click('[data-book="1"]');
+  check('memory book opens', (await V.pg.textContent('#app')).includes('He hated it')); await V.pg.click('[data-book="0"]');
   check('a local snapshot exists for today', await V.pg.evaluate("snapshots().length >= 1"));
   await V.pg.evaluate("sync.mode = 'offline'; updateSyncPill()");
   check('offline is shown honestly', /Offline/.test(await V.pg.textContent('#syncpill')));
