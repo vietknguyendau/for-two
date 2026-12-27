@@ -1747,7 +1747,7 @@ function viewPedReport(){
   return `<div class="seg-ctl tight no-print" role="group" aria-label="Days">${[1,3,7].map(n => `<button data-repdays="${n}" aria-pressed="${reportDays===n}">${n === 1 ? 'Today' : `${n} days`}</button>`).join('')}</div>
     <div class="card mt print-sheet">
       <h3>${kidName()} · ${b ? `born ${fmtDate(b, {month:'short', day:'numeric', year:'numeric'})}${age ? `, ${dayOfLife() <= 60 ? `day ${dayOfLife()} of life` : age}` : ''}` : 'Care summary'}</h3>
-      <p class="small muted">Logged by ${esc(S().name || 'Christina')} and Viet in For Two · ${fmtDate(keys[0], {month:'short', day:'numeric'})} to ${fmtDate(keys[keys.length-1], {month:'short', day:'numeric'})}</p>
+      <p class="small muted">Logged by ${esc(momName())} and Viet in For Two · ${fmtDate(keys[0], {month:'short', day:'numeric'})} to ${fmtDate(keys[keys.length-1], {month:'short', day:'numeric'})}</p>
       ${bw || last ? `<p class="small mt">${bw ? `Birth weight ${fmtLbOz(bw)}. ` : ''}${last ? `Latest ${fmtLbOz(weighLb(last))} on ${fmtDate(last.date, {month:'short', day:'numeric'})}${st ? ` (${st.diff >= 0 ? '+' : ''}${st.pct.toFixed(1)}% vs birth)` : ''}${ageMonthsAt(last.date) !== null ? `, ${pctBand(weighLb(last), ageMonthsAt(last.date))} (WHO)` : ''}.` : ''}</p>` : ''}
       <div style="overflow-x:auto"><table class="rep-table"><thead><tr><th>Day</th><th>Feeds</th><th>Nurse</th><th>Bottle</th><th>Pump</th><th>Wet</th><th>Dirty</th><th>Sleep*</th></tr></thead>
         <tbody>${keys.map(k => { const s = dayStats(k); return `<tr><td>${fmtDate(k, {weekday:'short', day:'numeric'})}</td><td>${s.feeds}</td><td>${s.nurse ? s.nurse + ' min' : '–'}</td><td>${s.oz ? s.oz + ' oz' : '–'}</td><td>${s.pumped ? s.pumped + ' oz' : '–'}</td><td>${s.wet}</td><td>${s.dirty}</td><td>${s.sleep}</td></tr>${s.colors.length ? `<tr class="sub"><td colspan="8">Stool: ${esc(s.colors.join(', '))}</td></tr>` : ''}`; }).join('')}</tbody></table></div><p class="small muted">*Longest logged sleep stretch.</p>
@@ -1867,7 +1867,7 @@ function lamazeTips(){
   const pain = H().prefs?.pain;
   if(!comfort.length && !prefs.length && !breathing.length && !partner.length && !pain) return '';
   const row = (t, arr) => arr.length ? `<p class="small mt"><b>${t}:</b> ${arr.map(esc).join(' · ')}</p>` : '';
-  return `<div class="card mt"><h3>What helps ${esc(S().name || 'Christina')}</h3>
+  return `<div class="card mt"><h3>What helps ${esc(momName())}</h3>
     ${pain ? `<p class="small mt"><b>Pain relief plan:</b> ${esc(pain)}</p>` : ''}
     ${row('Her preferences', prefs)}${row('Comfort and positions', comfort)}${row('Breathing', breathing)}${row('Your role', partner)}
     <p class="small muted mt">From your Lamaze notes and birth preferences.</p></div>`;
@@ -1887,7 +1887,7 @@ function emergencyBox(){
 const VISIT_TEXT = 'If you’ve been sick or around anyone who’s sick, please wait a week before visiting. If you’re healthy, we’d still ask you to wear a mask around Xander.';
 function familyTexts(){
   const l = LB() || state.meta.laborLog || {}, hosp = H().info.hospital ? H().info.hospital.split(',')[0] : 'the hospital';
-  const name = S().name || 'Christina', bw = birthWeight(), bt = H().info.birthTime;
+  const name = momName(), bw = birthWeight(), bt = H().info.birthTime;
   return [
     {id:'start', title:'We’re in labor', when:'Right away',
       text: l.kind === 'water'
@@ -1916,7 +1916,7 @@ function familyUpdatesHTML(ids){
         <span class="ready-txt"><b>${esc(t.title)}</b><small>${sent[t.id] ? `Sent ${fmtClock(sent[t.id])}` : esc(t.when)}</small></span><span class="ready-go" aria-hidden="true">${famOpen === t.id ? '⌄' : '›'}</span></button>
       ${famOpen === t.id ? `<div class="fam-edit"><textarea id="fam-text">${esc(t.text)}</textarea>
         <div class="row mt"><button class="btn" data-famsend="${t.id}" type="button">${navigator.share ? 'Send…' : 'Copy text'}</button>${navigator.share ? `<button class="btn ghost" data-famcopy="${t.id}" type="button">Copy</button>` : ''}</div>
-        ${t.quiet ? `<p class="small muted mt">Sending this turns on quiet mode: the card shrinks to just the essentials so you can be with ${esc(S().name || 'Christina')}.</p>` : ''}</div>` : ''}
+        ${t.quiet ? `<p class="small muted mt">Sending this turns on quiet mode: the card shrinks to just the essentials so you can be with ${esc(momName())}.</p>` : ''}</div>` : ''}
     </div>`).join('')}</div>`;
 }
 function goTimeCard(){
@@ -1935,7 +1935,7 @@ function goTimeCard(){
   }
   if(l.quiet && !l.showAll){
     return `<div class="card mt" style="border:2px solid var(--violet);text-align:center">
-        <div class="phase-hero" style="margin-top:4px"><div class="age">Phone down.</div><p class="small mt">You’re with ${esc(S().name || 'Christina')} now. Family knows the next text is the big news.</p></div>
+        <div class="phase-hero" style="margin-top:4px"><div class="age">Phone down.</div><p class="small mt">You’re with ${esc(momName())} now. Family knows the next text is the big news.</p></div>
         <div class="feed-live mt" id="labor-live">${fmtDur(Date.now() - l.start)}</div>
         <div class="feed-btns"><button class="btn" data-lbborn="1" type="button">👶 Xander is here!</button><button class="btn ghost" data-lbshowall="1" type="button">Show everything</button></div>
       </div>${emergencyBox()}`;
@@ -2216,7 +2216,7 @@ const NOTE_TEMPLATES = {
 };
 let openNoteId = null, combinedTpl = null, noteTimer = null;
 const tplOf = n => NOTE_TEMPLATES[n.template] || NOTE_TEMPLATES.general;
-const secName = label => label.replace('{name}', S().name || 'Mom');
+const secName = label => label.replace('{name}', momName());
 const findNote = id => state.meta.classNotes.find(n => n.id === id);
 function flushNote(){ if(noteTimer){ clearTimeout(noteTimer); noteTimer = null; touchMeta(); } }
 
@@ -2348,6 +2348,8 @@ function birthCheckCard(){
     <p class="small mt">A birth date of <b>${fmtDate(i.birthDate, {month:'long', day:'numeric'})}</b> is saved, so parts of the app thought he was born.</p>
     <div class="feed-btns"><button class="btn ghost" data-borncheck="no" type="button">Not yet, clear it</button><button class="btn" data-borncheck="yes" type="button">Yes, he’s here</button></div></div>`;
 }
+// The mom's name for texts and labels. Falls back to Christina if a phone saved its own user's name here.
+function momName(){ const n = (S().name || '').trim(); return !n || /^viet$/i.test(n) || (who() && n.toLowerCase() === who().toLowerCase() && who() !== 'Christina') ? 'Christina' : n; }
 function insDeadline(){
   const b = bornKey(); if(!b) return null;
   const d = parseKey(b); d.setDate(d.getDate() + 30); return d;
@@ -2365,7 +2367,7 @@ function hospCard(){
   return `<div class="next"><span aria-hidden="true">🧳</span><span style="flex:1"><strong>Hospital prep:</strong> ${pr.done} of ${pr.total} ready</span><button class="linkish" data-hosp="list">Open</button></div>`;
 }
 function prefsText(){
-  const lines = [`Birth preferences for ${S().name || 'Christina'} and Viet`, ''];
+  const lines = [`Birth preferences for ${momName()} and Viet`, ''];
   if(H().info.hospital) lines.push(`Hospital: ${H().info.hospital}`);
   if(H().info.ob) lines.push(`OB/midwife: ${H().info.ob}`);
   if(H().info.ped) lines.push(`Pediatrician: ${H().info.ped}${H().info.pedPhone ? ` (${H().info.pedPhone})` : ''}`);
@@ -2642,7 +2644,7 @@ function viewMore(){
 
     <h2>About you</h2>
     <div class="card form">
-      <label class="field">Name<input type="text" data-setting="name" value="${esc(S().name)}"></label>
+      <label class="field">Mom’s name (used in texts and labels)<input type="text" data-setting="name" value="${esc(momName())}" placeholder="Christina"></label>
       <label class="field">Due date<input type="date" data-setting="dueDate" value="${esc(S().dueDate)}"></label>
       <div class="row">
         <label class="field">Height, feet<input type="number" min="3" max="7" inputmode="numeric" data-height="ft" value="${hFt}"></label>
