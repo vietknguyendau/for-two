@@ -254,6 +254,12 @@ input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-rad
 .fam-edit{padding:8px 2px 4px}
 .fam-edit textarea{min-height:120px}
 
+.syncpill{position:absolute;top:calc(8px + env(safe-area-inset-top,0px));right:12px;z-index:15;border:0;border-radius:999px;padding:5px 11px;font-size:.74rem;font-weight:600;background:var(--surface-2);color:var(--ink-soft);max-width:60vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.syncpill.ok{background:var(--good-soft);color:var(--good)}
+.syncpill.off{background:var(--caution-soft);color:var(--caution)}
+.syncpill.act{background:var(--avoid-soft);color:var(--avoid)}
+.app{padding-top:40px}
+
 /* Hero */
 .phase-hero{margin-top:14px}
 .phase-hero .age{font-family:var(--serif);font-size:clamp(2rem,9vw,2.6rem);line-height:1.1}
@@ -350,6 +356,7 @@ details.gsec>summary small{display:block;font-weight:400;color:var(--ink-soft);f
 .note-sec .sec-label{color:var(--ink);font-weight:600;font-size:.98rem}
 .note-sec textarea{min-height:110px}
 .pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.ready-row[href]{cursor:pointer}
 .combo-entry{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:8px}
 .combo-entry .ms-when{margin-bottom:4px}
 
@@ -398,6 +405,7 @@ nav button[aria-current="page"]{color:var(--violet)}
   </div>
 </nav>
 
+<button class="syncpill" id="syncpill" type="button" aria-live="polite"></button>
 <div class="toast" id="toast" role="status"><span id="toast-msg"></span><button id="toast-undo" hidden>Undo</button></div>
 
 <script src="guides.js"></script>
@@ -657,12 +665,38 @@ function persist(){
   if(!ok) toast('This phone is out of storage space. Export a backup in More.');
 }
 function emptyDay(){ return {done:{}, logs:[], notified:{}, symptoms:[], urgent:[], feeds:[], care:[], pumps:[]}; }
+/* ---------- Sync status: only claims "Synced" after the server confirmed the latest save ---------- */
+function syncStatus(){
+  const unsent = pending.meta || pending.days.length || (typeof photoQueue === 'function' && photoQueue().length);
+  if(sync.mode === 'synced' && (pushing || pulling)) return {k:'syncing', t:'Syncing…'};
+  if(sync.mode === 'synced' && unsent) return {k:'syncing', t:'Syncing…'};
+  if(sync.mode === 'synced') return {k:'ok', t:`Synced${sync.last ? ` ${fmtClock(sync.last)}` : ''}`};
+  if(sync.mode === 'offline') return {k:'off', t:'Offline — saved on this phone'};
+  if(sync.mode === 'checking') return {k:'syncing', t:'Checking…'};
+  return {k:'act', t: sync.mode === 'needpin' ? 'Action required: enter PIN' : 'Action required: sync off'};
+}
+function updateSyncPill(){
+  const el = document.getElementById('syncpill'); if(!el) return;
+  const st = syncStatus(); el.className = 'syncpill ' + st.k; el.textContent = st.t;
+}
+/* ---------- Local snapshots: one per day, last 3 days, kept on this phone ---------- */
+function takeSnapshot(force){
+  try{
+    const key = 'for-two-snap-' + keyOf(new Date());
+    if(!force && localStorage.getItem(key)) return;
+    localStorage.setItem(key, JSON.stringify({at: Date.now(), state}));
+    Object.keys(localStorage).filter(k => k.startsWith('for-two-snap-')).sort().reverse().slice(3).forEach(k => localStorage.removeItem(k));
+  }catch(e){}
+}
+function snapshots(){
+  try{ return Object.keys(localStorage).filter(k => k.startsWith('for-two-snap-')).sort().reverse().map(k => { const v = JSON.parse(localStorage.getItem(k)); return {k, at: v.at, state: v.state}; }); }catch(e){ return []; }
+}
 function saveBase(){ lsSet(LS_BASE, JSON.stringify(base)); }
-function touchMeta(){ state.meta.updatedAt = Date.now(); pending.meta = true; persist(); schedulePush(); }
+function touchMeta(){ state.meta.updatedAt = Date.now(); pending.meta = true; persist(); schedulePush(); updateSyncPill(); }
 function touchDay(k = todayKey()){
   day(k).updatedAt = Date.now();
   if(!pending.days.includes(k)) pending.days.push(k);
-  persist(); schedulePush();
+  persist(); schedulePush(); updateSyncPill();
 }
 
 async function api(method, body){
@@ -672,9 +706,11 @@ async function api(method, body){
     body: body ? JSON.stringify(body) : undefined
   });
 }
+let pulling = false;
 async function pull(){
-  if(location.protocol === 'file:'){ sync.mode = 'local'; return; }
-  if(pushing) return;
+  if(location.protocol === 'file:'){ sync.mode = 'local'; updateSyncPill(); return; }
+  if(pushing || pulling) return;
+  pulling = true; updateSyncPill();
   try{
     const r = await api('GET');
     if(r.status === 404){ sync.mode = 'local'; safeRender(); return; }
@@ -708,6 +744,7 @@ async function pull(){
     if(photoQueue().length) uploadPhotos();
     if(pending.meta || pending.days.length) push();
   }catch(e){ sync.mode = 'offline'; safeRender(); }
+  finally{ pulling = false; updateSyncPill(); }
 }
 let pushTimer, pushing = false;
 function schedulePush(){ clearTimeout(pushTimer); pushTimer = setTimeout(push, 800); }
@@ -715,7 +752,7 @@ async function push(){
   if(!['synced','offline'].includes(sync.mode)) return;
   if(!pending.meta && !pending.days.length) return;
   if(pushing){ schedulePush(); return; }
-  pushing = true;
+  pushing = true; updateSyncPill();
   const sentAt = Date.now(), sent = {meta:null, days:{}};
   const body = {v:2};
   if(pending.meta){ sent.meta = clone(state.meta); body.meta = {base: base.meta ?? freshMeta(), value: sent.meta}; }
@@ -748,7 +785,7 @@ async function push(){
     if(JSON.stringify(state) !== before) safeRender();
     if(pending.meta || pending.days.length) schedulePush();
   }catch(e){ sync.mode = 'offline'; }
-  finally{ pushing = false; }
+  finally{ pushing = false; updateSyncPill(); }
 }
 
 /* ==================================================================
@@ -906,6 +943,7 @@ function toast(msg, undo){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 4000);
 }
+document.getElementById('syncpill').addEventListener('click', () => { tab = 'more'; hospOpen = false; growOpen = false; openGuide = null; render(); document.getElementById('sync-card')?.scrollIntoView({block:'center'}); });
 $('#toast-undo').addEventListener('click', () => {
   if(undoFn){ undoFn(); undoFn = null; render(); }
   $('#toast').classList.remove('show');
@@ -1030,7 +1068,10 @@ function viewToday(){
   const preg = pregnancy(), k = activeKey(), past = isPast();
   let hero;
   if(bornKey()){
-    hero = `<div class="phase-hero"><span class="small muted">Born ${fmtDate(bornKey(), {month:'short', day:'numeric'})}</span><div class="age">Xander, day ${dayOfLife()}</div></div>`;
+    const i = H().info;
+    hero = `<div class="phase-hero"><span class="small muted">Born ${fmtDate(bornKey(), {month:'short', day:'numeric'})}${i.birthTime ? ` at ${fmtTime(i.birthTime)}` : ''}${birthWeight() ? ` · ${fmtLbOz(birthWeight())}` : ''}</span><div class="age">Xander, day ${dayOfLife()}</div>
+      ${i.birthPhoto ? `<img class="thumb mt" data-photo="${esc(i.birthPhoto)}" data-showphoto="${esc(i.birthPhoto)}" alt="First family photo" style="width:100%;height:180px">` : ''}
+      <button class="linkish" data-bfedit="1">Birth details</button></div>`;
   } else if(preg && !preg.invalid){
     hero = `<div class="phase-hero"><span class="small muted">Week ${preg.week}${preg.dayIn ? `+${preg.dayIn}` : ''} · trimester ${preg.tri}</span>
       <div class="age">${preg.daysLeft > 1 ? `${preg.daysLeft} days to go` : preg.daysLeft === 1 ? 'Due tomorrow' : preg.daysLeft === 0 ? 'Due today' : `${-preg.daysLeft} day${preg.daysLeft === -1 ? '' : 's'} past due`}</div>
@@ -1052,6 +1093,7 @@ function viewToday(){
       <span class="date">${new Date().toLocaleDateString(undefined,{weekday:'long', month:'short', day:'numeric'})}</span></header>
     ${dayNav()}
     ${urgentBanner(k)}
+    ${past ? '' : birthFormCard()}
     ${past ? '' : birthCheckCard()}
     ${past ? '' : announceCard()}
     ${hero}
@@ -1826,13 +1868,32 @@ function goReadiness(){
   const pr = hospProgress(), phone = (S().ldPhone || '').trim(), hosp = H().info.hospital;
   const items = [
     [!!phone, 'Labor and delivery number saved', phone || 'Tap to add it', 'ld'],
-    [!!hosp, 'Hospital and entrance saved', hosp || 'Tap to add it', 'hosp'],
+    [!!hosp, 'Hospital, entrance and parking', [hosp, H().info.entrance].filter(Boolean).join(' · ') || 'Tap to add it', 'hosp'],
+    [!!(H().info.obPhone && H().info.doulaPhone), 'OB and doula numbers', [H().info.obPhone ? 'OB ✓' : 'OB missing', H().info.doulaPhone ? `${H().info.doula || 'Doula'} ✓` : 'Doula missing'].join(' · '), 'contacts'],
+    [!!(H().info.provInstr || '').trim(), 'Your OB’s instructions', (H().info.provInstr || '').trim() ? 'Saved' : 'When to call and come in', 'instr'],
+    [!!H().info.dogPlan, 'Layla and Ragnar’s care', H().info.dogPlan ? `${H().info.dogPlan}${H().info.dogPhone ? ' · ' + H().info.dogPhone : ''}` : 'Who takes them while you’re away', 'dogs'],
     [!!H().done['c:baby:carseat'], 'Car seat installed', 'Tap to check it off', 'carseat'],
     [!!H().done['c:ready:bagcar'], 'Bags in the car or by the door', 'Tap to check it off', 'bags'],
     [Object.values(H().prefs || {}).some(Boolean), 'Birth preferences filled in', 'Tap to fill them in', 'prefs'],
     [!!H().info.gbs, 'Group B strep result known', H().info.gbs ? ({neg:'Negative', pos:'Positive', unknown:'Not known yet'})[H().info.gbs] : 'Tap to pick', 'gbs']
   ];
   return {items, pr};
+}
+function telHref(n){ return `tel:${esc(String(n).replace(/[^0-9+]/g, ''))}`; }
+function contactsBlock(){
+  const i = H().info, rows = [];
+  if(i.obPhone) rows.push(['🩺', `${i.ob || 'OB'}`, i.obPhone]);
+  if(i.doulaPhone) rows.push(['🤝', `${i.doula || 'Doula'} (doula)`, i.doulaPhone]);
+  if(i.dogPhone) rows.push(['🐕', `${i.dogPlan || 'Dog sitter'} (Layla and Ragnar)`, i.dogPhone]);
+  const map = i.hospAddress ? `https://maps.google.com/?q=${encodeURIComponent(i.hospAddress)}` : '';
+  return `<div class="mt">${rows.map(([ic, name, ph]) => `<a class="ready-row" href="${telHref(ph)}" style="text-decoration:none;color:var(--ink)"><span class="ready-ic" aria-hidden="true">${ic}</span><span class="ready-txt"><b>Call ${esc(name)}</b><small>${esc(ph)}</small></span><span class="ready-go" aria-hidden="true">📞</span></a>`).join('')}
+    ${i.hospital || i.hospAddress ? `<${map ? `a href="${map}" target="_blank" rel="noopener"` : 'div'} class="ready-row" style="text-decoration:none;color:var(--ink)"><span class="ready-ic" aria-hidden="true">🏥</span><span class="ready-txt"><b>${esc(i.hospital || 'Hospital')}</b><small>${esc([i.hospAddress, i.entrance, i.parking].filter(Boolean).join(' · ') || 'Add the address, entrance and parking')}</small></span><span class="ready-go" aria-hidden="true">${map ? '🗺️' : ''}</span></${map ? 'a' : 'div'}>` : ''}
+    ${i.dogNotes ? `<details class="gsec"><summary><span>🐕 Notes for Layla and Ragnar’s sitter</span></summary><div class="gbody"><p class="small pre">${esc(i.dogNotes)}</p></div></details>` : ''}</div>`;
+}
+function provInstrBox(){
+  const t = (H().info.provInstr || '').trim();
+  return t ? `<div class="note info mt"><span class="ic" aria-hidden="true">🩺</span><p><b>Your OB’s instructions:</b> ${esc(t)}</p></div>`
+    : `<button class="ready-row mt" data-jump="instr" type="button"><span class="ready-ic" aria-hidden="true">🩺</span><span class="ready-txt"><b>Add your OB’s instructions</b><small>Their rules for when to call and come in come first</small></span><span class="ready-go" aria-hidden="true">›</span></button>`;
 }
 function callBtn(label = 'Call labor and delivery'){
   const phone = (S().ldPhone || '').trim();
@@ -1938,7 +1999,7 @@ function goTimeCard(){
         <div class="phase-hero" style="margin-top:4px"><div class="age">Phone down.</div><p class="small mt">You’re with ${esc(momName())} now. Family knows the next text is the big news.</p></div>
         <div class="feed-live mt" id="labor-live">${fmtDur(Date.now() - l.start)}</div>
         <div class="feed-btns"><button class="btn" data-lbborn="1" type="button">👶 Xander is here!</button><button class="btn ghost" data-lbshowall="1" type="button">Show everything</button></div>
-      </div>${emergencyBox()}`;
+      </div>${emergencyBox()}${contactsBlock()}`;
   }
   const steps = LABOR_STEPS[l.kind] || LABOR_STEPS.water, done = l.done || {};
   const warn = l.kind === 'water' ? fluidWarn(l) : [];
@@ -1950,8 +2011,10 @@ function goTimeCard(){
       <div class="feed-live mt" id="labor-live">${fmtDur(Date.now() - l.start)}</div>
       <p class="small muted">since ${l.kind === 'water' ? 'her water broke' : 'contractions started'}${l.by ? ` · started by ${esc(l.by)}` : ''}${H().info.gbs ? ` · GBS ${H().info.gbs === 'pos' ? 'positive (they’ll likely want her in soon for antibiotics)' : H().info.gbs === 'neg' ? 'negative' : 'unknown'}` : ''}</p>
       ${warn.map(w => `<div class="urgent mt" role="alert"><p><strong>${esc(w)}</strong></p></div>`).join('')}
+      ${provInstrBox()}
       <div class="mt">${callBtn()}</div>
       ${l.calledAt ? `<p class="small mt">Called at ${fmtClock(l.calledAt)}.</p>` : ''}
+      ${contactsBlock()}
       <label class="note-sec"><span class="sec-label">What labor and delivery told you</span><textarea data-lbnote="1" placeholder="e.g. Come in by 9 AM, or sooner if contractions are 5 minutes apart">${esc(l.note || '')}</textarea></label>
       ${l.kind === 'water' ? `<div class="mt">${Object.entries(FLUID).map(([k, opts]) => `<p class="small muted mt">${k === 'color' ? 'Color' : k === 'odor' ? 'Smell' : 'Amount'}</p><div class="chips mt">${opts.map(([v, t]) => `<button class="chip" data-fluid="${k}" data-val="${v}" aria-pressed="${l[k] === v}">${t}</button>`).join('')}</div>`).join('')}</div>` : ''}
       <div class="mt">${steps.map(([id, t, sub]) => box(id, t, sub)).join('')}</div>
@@ -2027,7 +2090,7 @@ function viewContractions(){
     status = `<div class="urgent" role="alert"><p><strong>This matches the ${st.rule}-1-1 pattern:</strong> about ${fmtMin(st.avgInt)} apart, lasting about ${fmtMin(st.avgDur)}, for an hour.
       Call your OB or labor and delivery now and follow the plan they gave you.</p></div>`;
   } else if(st.avgInt){
-    status = `<p class="small muted">The usual guidance is to call when contractions are ${st.rule} minutes apart (start to start), last about 1 minute, and keep that pattern for 1 hour. Your OB’s instructions come first.</p>`;
+    status = (H().info.provInstr || '').trim() ? `<p class="small"><b>Your OB’s instructions:</b> ${esc(H().info.provInstr.trim())}</p>` : `<p class="small muted">The usual guidance is to call when contractions are ${st.rule} minutes apart (start to start), last about 1 minute, and keep that pattern for 1 hour. Your OB’s instructions come first.</p>`;
   }
 
   return `<h2 id="contractions">Contraction timer</h2>
@@ -2341,6 +2404,47 @@ function announceCard(){
   return familyUpdatesHTML(['born','visits']).replace('<div class="card mt">', '<div class="card mt" style="border:2px solid var(--violet)">')
     + `<button class="linkish" data-announcedone="1" type="button" style="margin-top:6px">Hide family updates</button>`;
 }
+
+/* ---------- Birth details: capture when he arrives, correct any time ---------- */
+let birthForm = null, birthDraft = null;
+function openBirthForm(mode){
+  const i = H().info, now = new Date(), bw = growthList().find(g => g.birth);
+  birthDraft = mode === 'edit' ? {
+      date: i.birthDate || todayKey(), time: i.birthTime || '', lb: bw ? bw.lb : '', oz: bw ? bw.oz : '', len: bw ? bw.len : '',
+      hospital: i.birthHospital || i.hospital || '', delivery: i.birthDelivery || '', story: i.birthStory || '', photo: i.birthPhoto || ''
+    } : { date: todayKey(), time: `${pad(now.getHours())}:${pad(now.getMinutes())}`, lb: '', oz: '', len: '', hospital: i.hospital || '', delivery: '', story: '', photo: '' };
+  birthForm = mode; tab = 'today'; viewKey = null;
+}
+function birthFormCard(){
+  if(!birthForm || !birthDraft) return '';
+  const d = birthDraft, f = (k, label, type = 'text', extra = '') => `<label class="field">${label}<input type="${type}" data-bf="${k}" value="${esc(d[k] ?? '')}" ${extra}></label>`;
+  return `<div class="card form mt" style="border:2px solid var(--violet)" id="birth-form">
+    <h3>${birthForm === 'edit' ? 'Birth details' : '👶 Welcome, Xander!'}</h3>
+    <p class="small muted">${birthForm === 'edit' ? 'Fix anything that was entered wrong.' : 'Fill in what you know now. Everything can be added or fixed later.'}</p>
+    <div class="row">${f('date', 'Date', 'date', `max="${todayKey()}"`)}${f('time', 'Time', 'time')}</div>
+    <div class="row">${f('lb', 'Weight (lb)', 'number', 'min="0" max="20" inputmode="numeric"')}${f('oz', 'oz', 'number', 'min="0" max="15.9" step="0.1" inputmode="decimal"')}${f('len', 'Length (in)', 'number', 'min="0" step="0.25" inputmode="decimal"')}</div>
+    ${f('hospital', 'Where', 'text', 'placeholder="Hospital"')}
+    <div><p class="small muted">Delivery (optional)</p><div class="chips mt">${[['vaginal','Vaginal'],['cesarean','C-section'],['private','Prefer not to say']].map(([k, t]) => `<button class="chip" data-bfdel="${k}" aria-pressed="${d.delivery === k}" type="button">${t}</button>`).join('')}</div></div>
+    <div class="row mt">${d.photo ? `<img class="thumb" data-photo="${esc(d.photo)}" data-showphoto="${esc(d.photo)}" alt="First family photo">` : ''}
+      <label class="btn ghost" style="cursor:pointer;flex:1">${d.photo ? 'Replace photo' : '📷 First family photo'}<input type="file" accept="image/*" data-bfphoto="1" hidden></label></div>
+    <label class="field">Birth story (optional)<textarea data-bf="story" placeholder="How it went, who was there, the first moments">${esc(d.story)}</textarea></label>
+    <div class="row"><button class="btn ghost" data-bfcancel="1" type="button">${birthForm === 'edit' ? 'Cancel' : 'Not yet'}</button><button class="btn" data-bfsave="1" type="button">Save</button></div>
+    ${birthForm === 'edit' ? `<button class="linkish mt" data-bfunborn="1" type="button">He isn’t born yet (undo)</button>` : ''}
+  </div>`;
+}
+function saveBirth(){
+  const d = birthDraft, i = H().info;
+  i.birthDate = d.date || todayKey(); i.born = true; i.birthTime = d.time || '';
+  i.birthHospital = d.hospital || ''; i.birthDelivery = d.delivery || ''; i.birthStory = d.story || ''; i.birthPhoto = d.photo || '';
+  const lb = Number(d.lb) || 0, oz = Number(d.oz) || 0, len = Number(d.len) || 0;
+  const g = state.meta.babyGrowth, existing = g.find(x => x.birth);
+  if(lb || oz || len){
+    if(existing) Object.assign(existing, {date: i.birthDate, lb, oz, len});
+    else { g.forEach(x => { delete x.birth; }); g.push({id: uid(), date: i.birthDate, lb, oz, len, birth: true}); }
+  }
+  if(LB()){ state.meta.laborLog = {...LB(), bornAt: Date.now()}; state.meta.labor = null; }   // pregnancy and labor history are kept
+  touchMeta();
+}
 function birthCheckCard(){
   const i = H().info;
   if(!i.birthDate || i.born) return '';
@@ -2406,10 +2510,28 @@ function viewHospital(){
   if(hospTab === 'prefs'){
     const info = H().info, f = (k, label, ph, type='text') => `<label class="field">${label}<input type="${type}" data-hinfo="${k}" value="${esc(info[k] || '')}" placeholder="${esc(ph)}"></label>`;
     return head + `<div class="card form">
-        <h3>Care team</h3>
-        ${f('hospital','Hospital','Name and which entrance to use')}
-        ${f('ob','OB or midwife','Name')}
+        <h3>Hospital</h3>
+        ${f('hospital','Hospital name','e.g. Southdale')}
+        ${f('hospAddress','Address','Street, city')}
+        ${f('entrance','Entrance at night','e.g. East entrance, check in at the front desk')}
+        ${f('parking','Parking','e.g. Ramp B, free for L&D patients')}
+      </div>
+      <div class="card form mt" id="contacts-card">
+        <h3>Contacts</h3>
+        <div class="row">${f('ob','OB or midwife','Name')}${f('obPhone','OB phone','', 'tel')}</div>
+        <div class="row">${f('doula','Doula','Natalie')}${f('doulaPhone','Doula phone','', 'tel')}</div>
         <div class="row">${f('ped','Pediatrician','Name or clinic')}${f('pedPhone','Pediatrician phone','', 'tel')}</div>
+        <p class="small muted">The labor and delivery number is in More → About you.</p>
+      </div>
+      <div class="card form mt">
+        <h3>Your OB’s instructions</h3>
+        <label class="field">When to call and when to come in, in their words<textarea data-hinfo="provInstr" placeholder="e.g. Call when contractions are 5 min apart for an hour, if the water breaks, or for any bleeding. GBS positive: come in when water breaks.">${esc(info.provInstr || '')}</textarea></label>
+        <p class="small muted">These show at the top of Go time and come before the app’s general rules.</p>
+      </div>
+      <div class="card form mt" id="dogs-card">
+        <h3>Layla and Ragnar</h3>
+        <div class="row">${f('dogPlan','Who takes care of them','Name')}${f('dogPhone','Their phone','', 'tel')}</div>
+        <label class="field">Notes for the sitter<textarea data-hinfo="dogNotes" placeholder="Food amounts and times, potty schedule, key or door code, vet number. Layla guards food and toys: feed separately. Ragnar reacts to visitors and deliveries.">${esc(info.dogNotes || '')}</textarea></label>
       </div>
       ${HOSP().prefs.map(sec => `<div class="card mt"><h3>${esc(sec.section)}</h3>
         ${sec.items.map(([id, label, opts]) => `<div class="pref"><b>${esc(label)}</b><div class="chips">
@@ -2582,10 +2704,10 @@ function viewMore(){
   const syncText = {
     synced: `Synced${sync.last ? ` at ${fmtClock(sync.last)}`:''}. Open the same link on another phone and enter the PIN to see the same data.`,
     offline: 'Offline. Changes are saved on this phone and will sync when you’re back online.',
-    local: 'Saved on this phone only. Add the database and APP_PIN in Vercel to sync (see the README).',
+    local: 'Saved on this phone only. Sync isn’t set up on this server yet.',
     needpin: 'Enter the PIN at the top of this page to sync.',
     checking: 'Checking…',
-    error: esc(sync.msg)
+    error: `Sync is off: ${esc(sync.msg)} Everything is still saved on this phone.`
   }[sync.mode];
 
   const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
@@ -2659,8 +2781,9 @@ function viewMore(){
       <label class="field">Or use the target from your OB<input type="number" inputmode="numeric" data-setting="calOverride" value="${esc(S().calOverride)}" placeholder="Leave blank to use the estimate"></label>
     </div>
 
-    <h2>Sync</h2>
+    <h2 id="sync-card">Sync</h2>
     <div class="card form">
+      <p><b>${esc(syncStatus().t)}</b></p>
       <p class="small muted">${syncText}</p>
       ${['synced','offline'].includes(sync.mode) ? `<button class="btn ghost" id="sync-now" type="button">Sync now</button>` : ''}
     </div>
@@ -2698,7 +2821,9 @@ function viewMore(){
       <button class="x" data-fdel="${f.id}" aria-label="Remove ${esc(f.name)}">×</button></li>`).join('')}</ul>` : ''}
 
     <h2>Backup</h2>
-    <div class="row">
+    <p class="small muted">This phone keeps an automatic copy from each of the last 3 days. Export a file now and then too.</p>
+    ${snapshots().length ? `<ul class="list mt">${snapshots().map(sn => `<li><span class="what">${new Date(sn.at).toLocaleString(undefined, {weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'})}<span>Automatic copy on this phone</span></span><button class="btn ghost" data-snaprestore="${sn.k}" type="button" style="min-height:38px;padding:8px 12px">Restore</button></li>`).join('')}</ul>` : ''}
+    <div class="row mt">
       <button class="btn ghost" id="s-export" type="button">Export backup</button>
       <label class="btn ghost" style="cursor:pointer">Import backup<input type="file" id="s-import" accept="application/json" hidden></label>
     </div>
@@ -2793,6 +2918,7 @@ function render(opts = {}){
   syncLoop();
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
   if(opts.pop){ const c = document.querySelector(`[data-check="${CSS.escape(opts.pop)}"]`); c && c.classList.add('pop'); }
+  updateSyncPill();
   if(document.querySelector('img[data-photo]:not([src])')) hydratePhotos();
 }
 function safeRender(){
@@ -2940,6 +3066,13 @@ $('#app').addEventListener('click', async e => {
   if(ds.looktext){ look.text = ds.looktext; saveLook(); render(); return; }
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
+  if(ds.snaprestore){
+    const sn = snapshots().find(x => x.k === ds.snaprestore); if(!sn) return;
+    if(!confirm(`Restore the copy from ${new Date(sn.at).toLocaleString()}? Anything added since then on this phone will be replaced (today’s copy is saved first).`)) return;
+    takeSnapshot(true);
+    state = {meta: normalizeMeta(sn.state.meta), days: sn.state.days || {}};
+    pending = {meta:true, days:Object.keys(state.days)}; state.meta.updatedAt = Date.now(); persist(); schedulePush(); render(); toast('Restored'); return;
+  }
   if(ds.jump){
     // Take you to where each go-time item is set, scrolled into view and highlighted.
     const go = (sel) => { const el = document.querySelector(sel); if(!el) return; el.scrollIntoView({block:'center'}); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); if(el.matches('input,textarea,select')) el.focus({preventScroll:true}); };
@@ -2947,6 +3080,9 @@ $('#app').addEventListener('click', async e => {
     switch(ds.jump){
       case 'ld': tab = 'more'; hospOpen = false; render(); go('[data-setting="ldPhone"]'); break;
       case 'hosp': hosp('prefs'); go('[data-hinfo="hospital"]'); break;
+      case 'contacts': hosp('prefs'); go(H().info.obPhone ? '[data-hinfo="doulaPhone"]' : '[data-hinfo="obPhone"]'); break;
+      case 'instr': hosp('prefs'); go('[data-hinfo="provInstr"]'); break;
+      case 'dogs': hosp('prefs'); go('[data-hinfo="dogPlan"]'); break;
       case 'carseat': hosp('list'); go('[data-hdone="c:baby:carseat"]'); break;
       case 'bags': hosp('list'); go('[data-hdone="c:ready:bagcar"]'); break;
       case 'prefs': hosp('prefs'); go('[data-hpref="pain"]'); break;
@@ -2954,6 +3090,18 @@ $('#app').addEventListener('click', async e => {
       case 'list': hosp('list'); break;
     }
     return;
+  }
+  if(ds.bfedit){ openBirthForm('edit'); render(); document.getElementById('birth-form')?.scrollIntoView({block:'start'}); return; }
+  if(ds.bfdel){ birthDraft.delivery = birthDraft.delivery === ds.bfdel ? '' : ds.bfdel; render(); return; }
+  if(ds.bfcancel){ birthForm = null; birthDraft = null; render(); return; }
+  if(ds.bfsave){
+    if(birthDraft.date > todayKey()){ toast('The birth date can’t be in the future'); return; }
+    const isNew = birthForm === 'new'; saveBirth(); birthForm = null; birthDraft = null; render(); window.scrollTo(0,0);
+    toast(isNew ? 'Congratulations! 💙 Feeding and diaper tracking are on.' : 'Birth details saved'); return;
+  }
+  if(ds.bfunborn){
+    if(!confirm('Undo the birth? Feeding and diaper entries are kept, and go time comes back.')) return;
+    delete H().info.born; birthForm = null; birthDraft = null; touchMeta(); render(); return;
   }
   if(ds.borncheck){
     if(ds.borncheck === 'yes') H().info.born = true; else { delete H().info.birthDate; delete H().info.born; }
@@ -2985,10 +3133,7 @@ $('#app').addEventListener('click', async e => {
   if(ds.lbshowall){ const l = LB(); if(l){ l.showAll = !l.showAll; touchMeta(); render(); window.scrollTo(0,0); } return; }
   if(ds.announcedone){ state.meta.announceDone = true; touchMeta(); render(); return; }
   if(ds.lbborn){
-    if(!confirm('Mark Xander as born today? This turns on feeding and diaper tracking.')) return;
-    const l = LB(); state.meta.laborLog = {...(l || {}), bornAt: Date.now()}; state.meta.labor = null;
-    H().info.birthDate = todayKey(); H().info.born = true; H().info.birthTime = `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
-    touchMeta(); render(); window.scrollTo(0,0); toast('Congratulations! Add his birth weight in Log → Baby → Growth when you have it.'); return;
+    openBirthForm('new'); render(); document.getElementById('birth-form')?.scrollIntoView({block:'start'}); return;
   }
   if(ds.lbundo){
     const l = LB(); if(!l) return;
@@ -3235,9 +3380,10 @@ $('#app').addEventListener('click', async e => {
       setTimeout(() => URL.revokeObjectURL(a.href), 1000); return;
     }
     case 's-reset':
-      if(confirm('Delete all goals, logs, weights and appointments everywhere, including the synced copy? Export a backup first if you want to keep it.')){
+      if(prompt('This deletes everything on this phone and the synced copy (the server keeps a recovery copy for 30 days). Type DELETE to continue.') === 'DELETE'){
+        takeSnapshot(true);
         state = {meta:freshMeta(), days:{}}; pending = {meta:false, days:[]}; base = {meta:undefined, days:{}}; saveBase(); persist();
-        if(['synced','offline'].includes(sync.mode)){ try{ await api('POST', {reset:true}); }catch(err){} }
+        if(['synced','offline'].includes(sync.mode)){ try{ await api('POST', {reset:true, confirm:'DELETE'}); }catch(err){} }
         render(); toast('All data cleared');
       }
       return;
@@ -3245,6 +3391,7 @@ $('#app').addEventListener('click', async e => {
 });
 
 $('#app').addEventListener('input', e => {
+  if(e.target.dataset.bf && birthDraft){ birthDraft[e.target.dataset.bf] = e.target.value; return; }
   if(e.target.dataset.gsearch !== undefined){
     const q = e.target.value.trim().toLowerCase();
     e.target.closest('.gbody').querySelectorAll('.prod').forEach(p => p.style.display = !q || p.dataset.ptext.includes(q) ? '' : 'none');
@@ -3316,6 +3463,12 @@ $('#app').addEventListener('change', async e => {
     H().info[ds.hinfo] = el.value.trim(); touchMeta(); render(); return;
   }
   if(ds.hprefnotes){ H().prefNotes = el.value; touchMeta(); return; }
+  if(ds.bfphoto && birthDraft){
+    const file = el.files && el.files[0]; if(!file) return;
+    try{ const data = await compressImage(file, 1080, 0.7), pid = 'p-' + uid(); await savePhoto(pid, data); birthDraft.photo = pid; render(); toast('Photo added'); }
+    catch(err){ toast('Couldn’t use that photo. Try another.'); }
+    return;
+  }
   if(ds.photofor){
     const file = el.files && el.files[0], c = findCare(ds.k, ds.photofor); if(!file || !c) return;
     try{
@@ -3347,6 +3500,7 @@ $('#app').addEventListener('change', async e => {
         if(s.meta) next = {meta:normalizeMeta(s.meta), days:s.days || {}};
         else if(Array.isArray(s.tasks)){ const m = freshMeta(); Object.assign(m.settings, s.settings||{}); m.tasks = s.tasks; next = {meta:m, days:s.days||{}}; }
         else throw new Error();
+        takeSnapshot(true);
         state = next; pending = {meta:true, days:Object.keys(state.days)};
         state.meta.updatedAt = Date.now(); persist(); schedulePush(); render(); toast('Backup imported');
       }catch(err){ toast('That file isn’t a backup from this app'); }
@@ -3420,6 +3574,8 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', () => { flushNote(); lsSet(LS_SEEN, String(Date.now())); });
 window.addEventListener('online', () => pull());
 
+takeSnapshot();
+if('serviceWorker' in navigator && location.protocol === 'https:'){ navigator.serviceWorker.register('/sw.js').catch(() => {}); }
 render();
 updateLoop();
 pull();

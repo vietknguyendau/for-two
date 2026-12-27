@@ -1,0 +1,46 @@
+# Handoff
+
+_Last updated: 2026-12-27 by Claude. Update this before stopping work._
+
+## Current state
+- **Branch:** `p0-readiness` → merged to `main` when gates pass (see Deployment status).
+- **Current task:** P0 readiness (sync audit, offline, backups, labor logistics, birth transition, tests, docs).
+- **Production:** https://for-two-kappa.vercel.app (Vercel project `for-two`, auto-deploys from `main`).
+
+## Completed in P0
+- Shared server PIN check (`api/_auth.js`) for `/api/state` and `/api/photo`: per-address lockout (20 wrong / 15 min), global lockout (200 wrong / hour), minimum PIN length 6, Vercel client IP header.
+- Recoverable reset: requires `confirm: "DELETE"`; server keeps `ft:trash:<ts>:*` for 30 days.
+- Honest sync indicator (pill at top): Synced only after the server confirms and nothing is unsent; otherwise Syncing / Offline — saved on this phone / Action required.
+- Local snapshots: one per day, last 3 days, restore from More → Backup; snapshot taken before import, restore and reset.
+- Offline: `sw.js` network-first cache of the app shell (never caches `/api`).
+- Labor logistics: hospital address, night entrance, parking, OB + phone, doula (Natalie) + phone, OB instructions (shown first in Go time and contraction timer), Layla & Ragnar care plan; readiness rows jump to each field; one-tap call rows in Go time and quiet mode.
+- Birth transition form: date, time, weight, length, place, delivery type (optional), first family photo, birth story; edit later via "Birth details"; undo; labor history kept in `meta.laborLog`.
+- Tests: `npm run gate` (syntax/secret check + 13 server tests), `npm run test:e2e` (15 browser checks with two phones against the real API code).
+
+## Test results (2026-12-27)
+- `npm run gate`: check passed; 13/13 tests pass.
+- `npm run test:e2e`: 15/15 pass (Chromium via Playwright, 390×900).
+
+## Known issues / risks
+- **Cloud sync is OFF in production**: `APP_PIN` is not set in Vercel. Needs Viet to choose a PIN (≥ 6 chars), add it, redeploy. Blocked on the family, by design.
+- PIN is stored on each phone in localStorage and sent as a header over HTTPS. Acceptable for a two-person family app; per-parent accounts evaluated in DECISIONS.md.
+- Reminders only fire while the app is open or recently backgrounded (no push service).
+- `index.html` is a single ~250 KB file with one inline script; modularization is P2+ tech debt.
+
+## Unverified assumptions
+- Upstash encrypts data at rest (vendor documentation; not independently verified).
+- Service worker behavior on iOS home-screen apps (verified only in desktop Chromium).
+
+## Deployment status
+- See the latest entry in DECISIONS.md / git log. Every release: preview deploy → check → merge to `main`.
+
+## Database migration status
+- No destructive migrations. New fields are additive inside `ft:meta` (`hospital.info.*`, `famSent`, `laborLog`, etc.). Old clients ignore them.
+
+## Required approvals
+- Viet: set `APP_PIN` in Vercel (credential).
+- Medical content: postpartum/newborn guidance beyond the family's own protocols stays limited to established warning signs; any new clinical content needs review.
+
+## Exact next steps
+1. Once `APP_PIN` is set: open the app on both phones, enter PIN, confirm the pill says Synced on both, log a test entry, confirm it appears on the other phone, delete it.
+2. Start P1 (see ROADMAP.md): Dad/Mom dashboard modes, caregiver handoff card, household tasks, dog section, visitor center.

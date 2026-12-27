@@ -24,3 +24,7 @@ and `README.md` is fine.
 5. Open the link, enter the PIN once per phone. Add to Home Screen on iPhone.
 
 If the database or PIN isn't set, the app still works and saves on the phone only.
+
+## Docs
+See docs/ (HANDOFF, ARCHITECTURE, SECURITY, DATA-PRIVACY, TESTING, ROADMAP, DECISIONS, RELEASE-CHECKLIST, PRODUCT-VISION).
+Release gate: npm run gate && npm run test:e2e

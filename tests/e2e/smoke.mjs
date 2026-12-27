@@ -1,0 +1,55 @@
+// End-to-end smoke test of the critical family workflows. Run: npm run test:e2e
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');   // installed globally where the test runs
+import { startServer } from './server.mjs';
+const srv = await startServer();
+const results = []; let failed = 0;
+const check = (name, ok) => { results.push(`${ok ? '✓' : '✗'} ${name}`); if(!ok) failed++; };
+const seed = (who, extra = {}) => JSON.stringify({meta:{settings:{name:'Christina', dueDate: new Date(Date.now() + 86400000).toISOString().slice(0,10)}, hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, ...extra}, days:{}});
+const browser = await chromium.launch();
+async function phone(who, extra){
+  const ctx = await browser.newContext({ viewport: {width: 390, height: 900} });
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const pg = await ctx.newPage(); const errors = [];
+  pg.on('pageerror', e => errors.push(String(e))); pg.on('dialog', d => d.accept(d.type() === 'prompt' ? 'DELETE' : undefined));
+  await pg.addInitScript(([s, w]) => { if(!localStorage.getItem('for-two-v2')){ localStorage.setItem('for-two-v2', s); localStorage.setItem('for-two-who', w); } }, [seed(who, extra), who]);
+  await pg.goto(srv.url); await pg.waitForTimeout(400);
+  return { pg, errors };
+}
+try{
+  const V = await phone('Viet', { hospital:{done:{'c:baby:carseat':'x'}, custom:[], prefs:{}, prefNotes:'', info:{hospital:'Southdale'}} });
+  const C = await phone('Christina', { questions:[{id:'q1', text:'Christina question', done:false}] });
+  for(const P of [V, C]){ await P.pg.fill('#pin-in', srv.pin); await P.pg.click('#pin-go'); await P.pg.waitForTimeout(1200); }
+  check('sync pill shows Synced only after the server confirms', /Synced/.test(await V.pg.textContent('#syncpill')));
+  await V.pg.evaluate('pull()'); await V.pg.waitForTimeout(600);
+  check('first sync merges data from both phones', await V.pg.evaluate("state.meta.questions.some(q => q.text === 'Christina question') && H().done['c:baby:carseat']"));
+  check('go time readiness card is on Today', await V.pg.isVisible('[data-laborstart="water"]'));
+  await V.pg.click('[data-jump="instr"]'); await V.pg.waitForTimeout(200);
+  check('readiness row jumps to the OB instructions field', await V.pg.evaluate("document.activeElement === document.querySelector('[data-hinfo=\"provInstr\"]')"));
+  await V.pg.fill('[data-hinfo="provInstr"]', 'Call when water breaks'); await V.pg.press('[data-hinfo="provInstr"]', 'Tab');
+  await V.pg.click('nav [data-tab="today"]'); await V.pg.click('[data-laborstart="contractions"]'); await V.pg.waitForTimeout(1500);
+  check('OB instructions show first in go time', (await V.pg.textContent('#app')).includes('Your OB’s instructions: Call when water breaks'));
+  await C.pg.evaluate('pull()'); await C.pg.waitForTimeout(800);
+  check('labor mode appears on the other phone', (await C.pg.textContent('#app')).includes('Labor started'));
+  await V.pg.click('[data-lbundo]'); await V.pg.waitForTimeout(200);
+  check('undo clears go time', await V.pg.evaluate('state.meta.labor === null'));
+  await V.pg.click('[data-laborstart="water"]'); await V.pg.click('[data-lbborn]'); await V.pg.waitForTimeout(200);
+  check('Xander is here opens the birth form', await V.pg.isVisible('#birth-form'));
+  await V.pg.fill('[data-bf="lb"]', '7'); await V.pg.fill('[data-bf="oz"]', '9'); await V.pg.click('[data-bfdel="vaginal"]');
+  await V.pg.fill('[data-bf="story"]', 'Born after a long night'); await V.pg.click('[data-bfsave]'); await V.pg.waitForTimeout(300);
+  const born = await V.pg.evaluate("({b: bornKey(), w: birthWeight(), labor: state.meta.labor, log: !!state.meta.laborLog, d: H().info.birthDelivery})");
+  check('birth saves date, weight and delivery, and keeps labor history', !!born.b && Math.abs(born.w - (7 + 9/16)) < 0.01 && born.labor === null && born.log && born.d === 'vaginal');
+  await V.pg.click('[data-bfedit]'); await V.pg.fill('[data-bf="oz"]', '10'); await V.pg.click('[data-bfsave]');
+  check('birth details can be corrected', Math.abs(await V.pg.evaluate('birthWeight()') - (7 + 10/16)) < 0.01);
+  await V.pg.click('[data-feedstart="L"]'); await V.pg.waitForTimeout(1200); await V.pg.click('[data-feedstop]'); await V.pg.waitForTimeout(1500);
+  await C.pg.evaluate('pull()'); await C.pg.waitForTimeout(800);
+  check('a feed logged on one phone shows on the other', await C.pg.evaluate("recentFeeds().length === 1"));
+  check('a local snapshot exists for today', await V.pg.evaluate("snapshots().length >= 1"));
+  await V.pg.evaluate("sync.mode = 'offline'; updateSyncPill()");
+  check('offline is shown honestly', /Offline/.test(await V.pg.textContent('#syncpill')));
+  for(const P of [V, C]) check(`no page errors on ${P === V ? 'Viet' : 'Christina'}’s phone`, P.errors.length === 0) || null;
+  if(V.errors.length || C.errors.length) console.log(V.errors, C.errors);
+}catch(e){ failed++; results.push('✗ crashed: ' + e.message); }
+await browser.close(); srv.close();
+console.log(results.join('\n')); console.log(failed ? `\n${failed} failed` : `\nall ${results.length} passed`);
+process.exit(failed ? 1 : 0);
