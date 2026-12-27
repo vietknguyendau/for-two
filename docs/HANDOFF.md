@@ -4,7 +4,7 @@ _Last updated: 2026-12-27 by Claude. Update this before stopping work._
 
 ## Current state
 - **Branch:** `p1-family` (P0 merged to `main` on 2026-12-27 as 2aa27f0).
-- **Current task:** P1 family coordination.
+- **Current task:** P1 complete; next P2.
 - **Production:** https://for-two-kappa.vercel.app (Vercel project `for-two`, auto-deploys from `main`).
 
 ## Completed in P0
@@ -24,9 +24,14 @@ _Last updated: 2026-12-27 by Claude. Update this before stopping work._
 - Household: shared recurring tasks with defaults (water bottle, meals, bottles, pump parts, dishes, laundry, dog feeding separately, dog potty, groceries, pharmacy), owner, completion history, no scores; compact list on Viet's Today, full list in More.
 - Visitors (More): add visits, status, pause all visits, English and Vietnamese messages (Vietnamese needs a family read-through).
 
+- Night mode: dim red screen, big buttons in thumb reach (nurse L/R with next side highlighted, wet/dirty/both, bottle with size, asleep/awake, burped), live feed timer.
+- Recovery (Christina's phone only): check-ins stored in localStorage `for-two-recovery` and never synced. Only "how I feel" and "what would help" are shared, and only when she ticks Share (`meta.momShare`, shown on Viet's Today for 12h). Pain, medicine and notes stay local and are NOT in exported backups. Copy button for appointments. No medical interpretation; points to her OB and her OB's instructions.
+- Layla and Ragnar (More): vet, meal times, notes, and a general newborn-prep checklist (`meta.dogs`) that recommends a certified trainer for behavior.
+- Production APP_PIN set (≥6 chars) and verified 2026-12-27: `/api/state` returns 401 without the PIN. GitHub repo made private.
+
 ## Test results (2026-12-27)
 - `npm run gate`: check passed; 13/13 tests pass.
-- `npm run test:e2e`: 20/20 pass (Chromium via Playwright, 390×900), including P1 request, handoff, household and visitor flows.
+- `npm run test:e2e`: 24/24 pass (Chromium via Playwright, 390×900), including P1 request, handoff, household, visitor, night mode, dog checklist, and a check that private recovery notes never reach the server.
 
 ## Known issues / risks
 - **Cloud sync is OFF in production**: `APP_PIN` is not set in Vercel. Needs Viet to choose a PIN (≥ 6 chars), add it, redeploy. Blocked on the family, by design.
@@ -50,5 +55,4 @@ _Last updated: 2026-12-27 by Claude. Update this before stopping work._
 
 ## Exact next steps
 1. Once `APP_PIN` is set: open the app on both phones, enter PIN, confirm the pill says Synced on both, log a test entry, confirm it appears on the other phone, delete it.
-2. Remaining P1: postpartum recovery center with Christina-controlled sharing, Layla & Ragnar section (schedules, vet, newborn introduction checklist), one-handed night mode and metric units for newborn logging.
-3. Then P2 (ROADMAP.md).
+2. P2 (ROADMAP.md): admin center (birth certificate, SSN card, insurance add-baby window — only with verified sources and dates), leave countdown, shared calendar.

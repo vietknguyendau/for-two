@@ -59,6 +59,20 @@ try{
   check('household task checks off', await V.pg.evaluate("hhDoneNow(hhTasks().find(t => t.id === 'water'))"));
   await V.pg.click('nav [data-tab="more"]'); await V.pg.click('nav [data-tab="more"]'); await V.pg.fill('#v-name', 'Grandma'); await V.pg.click('[data-vadd]');
   check('visitor added', await V.pg.evaluate("state.meta.visitors.some(v => v.name === 'Grandma')"));
+  // P1b: night mode, recovery privacy, dogs
+  await V.pg.click('nav [data-tab="today"]'); await V.pg.click('[data-night="1"]');
+  await V.pg.click('[data-ntcare="wet"]'); await V.pg.click('[data-feedstart="L"]'); await V.pg.click('[data-feedstop]');
+  check('night mode logs a diaper and a feed', await V.pg.evaluate("nightOn && recentFeeds(1).length >= 2 && day(todayKey()).care.some(c => c.type === 'wet')"));
+  await V.pg.click('[data-night="0"]');
+  await C.pg.click('nav [data-tab="today"]'); await C.pg.click('[data-recnew]'); await C.pg.click('[data-recfeel="ok"]'); await C.pg.click('[data-recneed="Sleep"]');
+  await C.pg.fill('#rec-pain', '4'); await C.pg.fill('#rec-note', 'private note xyz'); await C.pg.click('[data-recsave]'); await C.pg.waitForTimeout(1500);
+  await V.pg.evaluate('pull()'); await V.pg.waitForTimeout(800);
+  const vState = await V.pg.evaluate('JSON.stringify(state)');
+  check('Viet sees only what Christina shared', vState.includes('"Sleep"') && !vState.includes('private note xyz') && (await V.pg.textContent('#app')).includes('checked in'));
+  const server = await fetch(srv.url.replace(/\/$/, '') + '/api/state', {headers: {'x-app-pin': srv.pin}}).then(r => r.text());
+  check('private recovery notes never reach the server', server.includes('"Sleep"') && !server.includes('private note xyz'));
+  await V.pg.click('nav [data-tab="more"]'); await V.pg.click('[data-dogprep="never"]');
+  check('dog checklist saves', await V.pg.evaluate('state.meta.dogs.done.never === true'));
   check('a local snapshot exists for today', await V.pg.evaluate("snapshots().length >= 1"));
   await V.pg.evaluate("sync.mode = 'offline'; updateSyncPill()");
   check('offline is shown honestly', /Offline/.test(await V.pg.textContent('#syncpill')));

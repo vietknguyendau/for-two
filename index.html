@@ -122,7 +122,7 @@ p{margin:0}
 .form{display:grid;gap:10px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .row>*{flex:1;min-width:0}
-input[type=text],input[type=number],input[type=date],input[type=time],input[type=password],select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+input[type=text],input[type=number],input[type=date],input[type=time],input[type=password],input[type=tel],input:not([type]),select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
 textarea{min-height:84px;resize:vertical}
 label.field{display:grid;gap:4px;font-size:.875rem;color:var(--ink-soft)}
 label.check-row{display:flex;gap:10px;align-items:center;font-size:.95rem}
@@ -390,6 +390,21 @@ nav button[aria-current="page"]{color:var(--violet)}
 @media (prefers-color-scheme: dark){.toast button{color:var(--violet)}}
 
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+body.night-on{background:#000}
+body.night-on nav, body.night-on #syncpill{display:none}
+.night{min-height:100vh;display:flex;flex-direction:column;color:#ff9b85;background:#000;padding:12px 4px 28px;filter:brightness(.85)}
+.nt-top{display:flex;justify-content:space-between;align-items:center;font-size:15px}
+.nt-x{background:none;border:1px solid #5a2a22;color:#ff9b85;border-radius:12px;padding:10px 14px;font-size:15px}
+.nt-info{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:18px;text-align:center}
+.nt-info b{display:block;font-size:22px;color:#ffb3a3}.nt-info span{font-size:12px;opacity:.75}
+.nt-spacer{flex:1;min-height:20px}
+.nt-big{text-align:center;font-size:18px;margin-bottom:18px}.nt-big b{display:block;font-size:56px;font-weight:600;color:#ffb3a3}
+.nt-grid{display:grid;gap:10px;margin-top:10px}.nt-grid.two{grid-template-columns:1fr 1fr}.nt-grid.three{grid-template-columns:1fr 1fr 1fr}
+.nt-btn{min-height:84px;border-radius:20px;border:1px solid #4a2019;background:#160806;color:#ff9b85;font-size:18px;font-weight:600}
+.nt-btn.main{background:#3a120c;border-color:#ff9b85}
+.nt-btn:active{background:#4a1a12}
+.nt-oz{display:flex;justify-content:center;align-items:center;gap:18px;margin-top:12px;font-size:14px}
+.nt-oz button{width:52px;height:44px;border-radius:12px;border:1px solid #4a2019;background:#160806;color:#ff9b85;font-size:22px}
 </style>
 </head>
 <body>
@@ -590,7 +605,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function freshMeta(){
   return {
     settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:'', ldPhone:'', callRule:5},
-    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, famSent:{}, requests:[], caregiver:null, visitors:[], updatedAt:0
+    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, famSent:{}, requests:[], caregiver:null, visitors:[], dogs:{}, momShare:null, updatedAt:0
   };
 }
 function normalizeMeta(m){
@@ -2137,6 +2152,124 @@ function visitorsView(){
 }
 
 /* ==================================================================
+   Night mode: one-handed logging, big buttons low on the screen, dim.
+   ================================================================== */
+let nightOn = false;
+function nightView(){
+  const sess = state.meta.feedSession;
+  const lf = recentFeeds(3)[0], ns = nextSide();
+  const last = babyEntries(Date.now() - 86400000).find(e => e.kind === 'care' && ['wet','dirty','both'].includes(e.type));
+  const asleep = babyEntries(Date.now() - 86400000).find(e => e.kind === 'care' && (e.type === 'sleep' || e.type === 'wake'));
+  const top = `<div class="nt-top"><button class="nt-x" data-night="0" type="button">✕ Exit night mode</button><span>${fmtClock(Date.now())}</span></div>
+    <div class="nt-info">
+      <div><b>${lf ? fmtAgo(Date.now() - lf.ts) : '–'}</b><span>since last feed</span></div>
+      <div><b>${ns ? (ns === 'L' ? 'Left' : 'Right') : '–'}</b><span>next side</span></div>
+      <div><b>${last ? fmtAgo(Date.now() - last.ts) : '–'}</b><span>since diaper</span></div>
+    </div>`;
+  if(sess){
+    const cur = sess.seg[sess.seg.length - 1];
+    const secs = Math.round(sessionSecs(sess, 'L') + sessionSecs(sess, 'R'));
+    return `<div class="night">${top}<div class="nt-spacer"></div>
+      <div class="nt-big">Nursing ${cur.side === 'L' ? 'left' : 'right'}<b id="feed-live">${fmtDur(Date.now() - sess.start)}</b></div>
+      <div class="nt-grid two"><button class="nt-btn" data-feedswitch="1" type="button">Switch side</button><button class="nt-btn main" data-feedstop="1" type="button">Done, save</button></div></div>`;
+  }
+  return `<div class="night">${top}<div class="nt-spacer"></div>
+    <div class="nt-grid two">
+      <button class="nt-btn ${ns === 'L' ? 'main' : ''}" data-feedstart="L" type="button">Nurse left</button>
+      <button class="nt-btn ${ns === 'R' ? 'main' : ''}" data-feedstart="R" type="button">Nurse right</button>
+    </div>
+    <div class="nt-grid three">
+      <button class="nt-btn" data-ntcare="wet" type="button">💧 Wet</button>
+      <button class="nt-btn" data-ntcare="dirty" type="button">💩 Dirty</button>
+      <button class="nt-btn" data-ntcare="both" type="button">Both</button>
+    </div>
+    <div class="nt-grid three">
+      <button class="nt-btn" data-ntbottle="1" type="button">🍼 ${bottleOz} oz</button>
+      <button class="nt-btn" data-ntcare="${asleep && asleep.type === 'sleep' ? 'wake' : 'sleep'}" type="button">${asleep && asleep.type === 'sleep' ? '👀 Awake' : '😴 Asleep'}</button>
+      <button class="nt-btn" data-ntcare="burp" type="button">🫧 Burped</button>
+    </div>
+    <div class="nt-oz"><button data-ntoz="-0.5" type="button">−</button><span>Bottle size</span><button data-ntoz="0.5" type="button">+</button></div></div>`;
+}
+function nightButton(){
+  if(!bornKey()) return '';
+  return `<button class="btn ghost mt" data-night="1" type="button" style="width:100%">🌙 Night mode: big buttons, dim screen</button>`;
+}
+
+/* ==================================================================
+   Recovery: Christina's check-ins. Kept on her phone only. She chooses
+   what, if anything, to share with Viet. No medical interpretation.
+   ================================================================== */
+const LS_REC = 'for-two-recovery';
+const FEEL = [['rough','😣','Rough'],['meh','😕','Not great'],['ok','🙂','Okay'],['good','😊','Good']];
+const NEEDS = ['Sleep','Food','Water','Quiet','A shower','A hug','Help with Xander','Time outside'];
+let recDraft = null;
+function recLog(){ try{ return JSON.parse(lsGet(LS_REC) || '[]'); }catch(e){ return []; } }
+function saveRecLog(list){ lsSet(LS_REC, JSON.stringify(list.slice(-400))); }
+function recoveryCard(full){
+  if(who() !== 'Christina' || !bornKey()) return '';
+  const log = recLog(), lastE = log[log.length - 1];
+  const d = recDraft;
+  const sh = state.meta.momShare;
+  const ob = state.meta.hospital?.info || {};
+  const form = d ? `<div class="mt">
+      <div class="lbl">How are you feeling?</div>
+      <div class="chips">${FEEL.map(([k, i, t]) => `<button class="chip" aria-pressed="${d.feel === k}" data-recfeel="${k}" type="button">${i} ${t}</button>`).join('')}</div>
+      <div class="lbl mt">What would help?</div>
+      <div class="chips">${NEEDS.map(n => `<button class="chip" aria-pressed="${d.needs.includes(n)}" data-recneed="${esc(n)}" type="button">${n}</button>`).join('')}</div>
+      <label class="lbl mt" for="rec-pain">Pain (0 none – 10 worst)</label><input id="rec-pain" type="number" min="0" max="10" inputmode="numeric" value="${esc(d.pain ?? '')}">
+      <label class="lbl mt" for="rec-meds">Medicine you took (name, dose, time)</label><input id="rec-meds" type="text" value="${esc(d.meds || '')}" placeholder="As your provider directed">
+      <label class="lbl mt" for="rec-note">Anything else (just for you)</label><textarea id="rec-note" rows="2">${esc(d.note || '')}</textarea>
+      <label class="chk mt"><input type="checkbox" id="rec-share" ${d.share ? 'checked' : ''}> Share how I feel and what would help with ${esc(otherParent())}</label>
+      <p class="muted small">Pain, medicine and notes always stay on this phone.</p>
+      <div class="row"><button class="btn ghost" data-reccancel="1" type="button">Cancel</button><button class="btn" data-recsave="1" type="button">Save</button></div></div>`
+    : `<div class="feed-btns mt"><button class="btn" data-recnew="1" type="button">Check in</button>${sh && Date.now() - sh.at < 43200000 ? `<button class="btn ghost" data-recunshare="1" type="button">Stop sharing</button>` : ''}</div>`;
+  const hist = full && log.length ? `<details class="gsec mt"><summary><span>Your check-ins (${log.length})</span></summary><div class="gbody"><ul class="plain">${log.slice(-30).reverse().map(e => `<li><b>${new Date(e.at).toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'})}</b> · ${(FEEL.find(f => f[0] === e.feel) || [, ''])[1]} ${e.pain !== '' && e.pain != null ? `pain ${esc(e.pain)}/10` : ''}${e.meds ? ` · ${esc(e.meds)}` : ''}${e.needs?.length ? ` · ${esc(e.needs.join(', '))}` : ''}${e.note ? `<br><span class="muted">${esc(e.note)}</span>` : ''}</li>`).join('')}</ul>
+      <button class="linkish" data-reccopy="1" type="button">Copy my check-ins (for an appointment)</button></div></details>` : '';
+  return `<div class="card mt" id="recovery"><div class="top"><h3>Your recovery</h3><span class="muted small">🔒 Private to this phone</span></div>
+    <p class="muted small">${lastE ? `Last check-in ${fmtAgo(Date.now() - lastE.at)} ago.` : 'A quick check-in, just for you.'} If anything worries you, call ${ob.ob ? esc(ob.ob) : 'your OB'}${ob.obPhone ? ` at <a href="tel:${esc(ob.obPhone)}">${esc(ob.obPhone)}</a>` : ''}. Call 911 for an emergency.</p>
+    ${ob.provInstr ? `<details class="gsec"><summary><span>Your OB’s instructions</span></summary><div class="gbody"><p style="white-space:pre-wrap">${esc(ob.provInstr)}</p></div></details>` : ''}
+    ${form}${hist}</div>`;
+}
+function momShareCard(){
+  const sh = state.meta.momShare;
+  if(who() === 'Christina' || !sh || Date.now() - sh.at > 43200000) return '';
+  const f = FEEL.find(x => x[0] === sh.feel);
+  return `<div class="card mt"><div class="top"><h3>${esc(momName())} checked in</h3><span class="muted small">${fmtAgo(Date.now() - sh.at)} ago</span></div>
+    <p>${f ? `${f[1]} Feeling ${f[2].toLowerCase()}` : ''}</p>${sh.needs?.length ? `<p><b>What would help:</b> ${esc(sh.needs.join(', '))}</p>` : ''}</div>`;
+}
+
+/* ==================================================================
+   Layla and Ragnar: routines, vet, and getting ready for Xander.
+   General household steps only; behavior help comes from a pro.
+   ================================================================== */
+const DOG_PREP = [
+  ['routine', 'Keep walks and meals at the same times as before'],
+  ['scent', 'Bring home something Xander wore so they can sniff it first'],
+  ['gates', 'Gate off the nursery and set up a quiet spot for each dog'],
+  ['greet', 'Christina greets the dogs first without the baby, then calm intro on leash'],
+  ['never', 'Never leave either dog alone with Xander, even for a minute'],
+  ['layla', 'Layla: feed and give chews away from baby areas; pick up toys and bottles'],
+  ['ragnar', 'Ragnar: plan where he goes before the doorbell or visitors arrive'],
+  ['trainer', 'Talk to a certified trainer or your vet about Layla’s guarding and Ragnar’s reactivity'],
+];
+function dogsCard(){
+  const g = state.meta.dogs || {}, done = g.done || {};
+  const n = DOG_PREP.filter(([k]) => done[k]).length;
+  return `<div class="card mt" id="dogs"><div class="top"><h3>🐕 Layla and Ragnar</h3><span class="muted small">${n}/${DOG_PREP.length} ready</span></div>
+    <div class="grid2">
+      <div><label class="lbl" for="dg-vet">Vet</label><input id="dg-vet" type="text" data-dog="vet" value="${esc(g.vet || '')}"></div>
+      <div><label class="lbl" for="dg-vetph">Vet phone</label><input id="dg-vetph" data-dog="vetPhone" type="tel" value="${esc(g.vetPhone || '')}"></div>
+      <div><label class="lbl" for="dg-lf">Layla meals</label><input id="dg-lf" type="text" data-dog="laylaFood" value="${esc(g.laylaFood || '')}" placeholder="e.g. 7am, 5pm, separate room"></div>
+      <div><label class="lbl" for="dg-rf">Ragnar meals</label><input id="dg-rf" type="text" data-dog="ragnarFood" value="${esc(g.ragnarFood || '')}" placeholder="e.g. 7am, 5pm"></div>
+    </div>
+    <label class="lbl mt" for="dg-notes">Notes (walks, meds, trainer)</label><textarea id="dg-notes" data-dog="notes" rows="2">${esc(g.notes || '')}</textarea>
+    ${g.vetPhone ? `<a class="btn ghost mt" href="tel:${esc(g.vetPhone)}" style="width:100%;display:block;text-align:center">Call the vet</a>` : ''}
+    <div class="lbl mt">Getting ready for Xander</div>
+    ${DOG_PREP.map(([k, t]) => `<label class="chk"><input type="checkbox" data-dogprep="${k}" ${done[k] ? 'checked' : ''}> ${t}</label>`).join('')}
+    <p class="muted small mt">General steps, not a training plan. Ask a pro for anything about Layla’s or Ragnar’s behavior.</p></div>`;
+}
+
+/* ==================================================================
    Contractions (interval = start of one to start of the next)
 ================================================================== */
 const HOUR = 3600*1000;
@@ -2558,9 +2691,9 @@ function modeCards(){
   const live = state.meta.feedSession || state.meta.pumpSession;
   if(!bornKey()) return helpCard() + insCard() + growCard() + hospCard() + todoHTML();
   if(who() === 'Christina'){
-    return (live ? feedCard() : '') + helpCard() + (live ? '' : feedCard()) + handoffCard() + reportCard() + insCard() + growCard() + todoHTML();
+    return (live ? feedCard() : '') + helpCard() + (live ? '' : feedCard()) + nightButton() + recoveryCard(false) + handoffCard() + reportCard() + insCard() + growCard() + todoHTML();
   }
-  return helpCard() + (live ? feedCard() : '') + handoffCard() + (live ? '' : feedCard()) + householdCard(true) + insCard() + reportCard() + growCard() + hospCard() + todoHTML();
+  return helpCard() + momShareCard() + (live ? feedCard() : '') + handoffCard() + (live ? '' : feedCard()) + nightButton() + householdCard(true) + insCard() + reportCard() + growCard() + hospCard() + todoHTML();
 }
 function birthCheckCard(){
   const i = H().info;
@@ -2859,6 +2992,8 @@ function viewMore(){
     <button class="guide-card" data-grow="now"><span class="gi" aria-hidden="true">🌱</span><span><b>Growing up</b><span>${(() => { const all = growItems(), d = all.filter(it => GS().done[it.id]).length; return `${d} of ${all.length} · milestones and goals from birth to 18`; })()}</span></span></button>
     <h2 id="household">Household</h2>
     ${householdCard(false)}
+    ${recoveryCard(true)}
+    ${dogsCard()}
     ${visitorsView()}
     <h2>Hospital and birth</h2>
     <button class="guide-card" data-hosp="list"><span class="gi" aria-hidden="true">🧳</span><span><b>Hospital and birth</b><span>${(() => { const pr = hospProgress(); return `${pr.done} of ${pr.total} ready · checklist, birth preferences, paperwork, advocacy`; })()}</span></span></button>
@@ -3029,7 +3164,8 @@ async function updateLoop(file){
 }
 
 function render(opts = {}){
-  $('#app').innerHTML = VIEWS[tab]();
+  document.body.classList.toggle('night-on', nightOn);
+  $('#app').innerHTML = nightOn ? nightView() : VIEWS[tab]();
   const slot = $('#loop-slot');
   if (slot) {
     slot.replaceWith(loopButton);
@@ -3186,6 +3322,27 @@ $('#app').addEventListener('click', async e => {
   if(ds.looktext){ look.text = ds.looktext; saveLook(); render(); return; }
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
+  if(ds.night){ nightOn = ds.night === '1'; render(); window.scrollTo(0,0); return; }
+  if(ds.ntcare){ addCare(ds.ntcare); render(); if(navigator.vibrate) navigator.vibrate(30); toast(`${CARE[ds.ntcare].label} saved`); return; }
+  if(ds.ntoz){ bottleOz = Math.max(0.5, Math.min(8, bottleOz + Number(ds.ntoz))); render(); return; }
+  if(ds.ntbottle){ addFeed({ts:Date.now(), type:'bottle', oz:bottleOz, milk:'breast'}); render(); if(navigator.vibrate) navigator.vibrate(30); toast(`${bottleOz} oz bottle saved`); return; }
+  if(ds.recnew){ recDraft = {feel:'', needs:[], share:true}; render(); document.getElementById('recovery')?.scrollIntoView({block:'start'}); return; }
+  if(ds.recfeel || ds.recneed){ recDraft.pain = val('rec-pain'); recDraft.meds = val('rec-meds'); recDraft.note = val('rec-note'); recDraft.share = !!document.getElementById('rec-share')?.checked; }
+  if(ds.recfeel){ recDraft.feel = ds.recfeel; render(); return; }
+  if(ds.recneed){ const i = recDraft.needs.indexOf(ds.recneed); i < 0 ? recDraft.needs.push(ds.recneed) : recDraft.needs.splice(i, 1); render(); return; }
+  if(ds.reccancel){ recDraft = null; render(); return; }
+  if(ds.recsave){
+    const e = {id: uid(), at: Date.now(), feel: recDraft.feel, needs: recDraft.needs, pain: val('rec-pain'), meds: val('rec-meds'), note: val('rec-note')};
+    const share = !!document.getElementById('rec-share')?.checked;
+    saveRecLog([...recLog(), e]);
+    if(share){ state.meta.momShare = {at: e.at, feel: e.feel, needs: e.needs}; touchMeta(); }
+    recDraft = null; render(); toast(share ? `Saved. ${otherParent()} sees how you feel and what would help.` : 'Saved on this phone only'); return;
+  }
+  if(ds.recunshare){ state.meta.momShare = null; touchMeta(); render(); toast('No longer shared'); return; }
+  if(ds.reccopy){
+    const t = recLog().map(e => `${new Date(e.at).toLocaleString()}: ${(FEEL.find(f => f[0] === e.feel) || [, , ''])[2]}${e.pain !== '' ? `, pain ${e.pain}/10` : ''}${e.meds ? `, ${e.meds}` : ''}${e.note ? `, ${e.note}` : ''}`).join('\n');
+    toast(await copyText(t) ? 'Copied' : 'Couldn’t copy on this device'); return;
+  }
   if(ds.reqask){
     state.meta.requests = [...(state.meta.requests || []).filter(r => !r.doneAt || Date.now() - r.doneAt < 86400000).slice(-40), {id: uid(), kind: ds.reqask, from: who() || 'Christina', at: Date.now()}];
     touchMeta(); render(); toast(`Sent to ${otherParent()}`); return;
@@ -3634,6 +3791,8 @@ $('#app').addEventListener('change', async e => {
     }catch(err){ toast('Couldn’t use that photo. Try another.'); }
     return;
   }
+  if(ds.dogprep){ state.meta.dogs ||= {}; state.meta.dogs.done ||= {}; state.meta.dogs.done[ds.dogprep] = el.checked; touchMeta(); render(); document.getElementById('dogs')?.scrollIntoView({block:'center'}); return; }
+  if(ds.dog){ state.meta.dogs ||= {}; state.meta.dogs[ds.dog] = el.value.trim(); touchMeta(); return; }
   if(ds.vstatus){ const v = (state.meta.visitors || []).find(x => x.id === ds.vstatus); if(v){ v.status = el.value; touchMeta(); render(); } return; }
   if(ds.visitpause){ state.meta.visitsPaused = el.checked; touchMeta(); render(); document.getElementById('visitors')?.scrollIntoView({block:'start'}); return; }
   if(ds.lbnote){ const l = LB(); if(l){ l.note = el.value; touchMeta(); } return; }
@@ -3701,7 +3860,7 @@ let lastDay = todayKey();
 setInterval(() => {
   if(todayKey() !== lastDay){ lastDay = todayKey(); safeRender(); }
   checkReminders();
-  if(tab === 'today' || (tab === 'body' && ctActive())) safeRender();
+  if(tab === 'today' || nightOn || (tab === 'body' && ctActive())) safeRender();
 }, 60000);
 setInterval(() => {
   const ks = state.meta.kickSession, el = document.getElementById('kick-elapsed');
