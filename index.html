@@ -251,6 +251,9 @@ input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-rad
 .flash{animation:flash 1.8s ease}
 @keyframes flash{0%,40%{box-shadow:0 0 0 3px var(--violet);border-radius:12px}100%{box-shadow:0 0 0 0 transparent}}
 
+.fam-edit{padding:8px 2px 4px}
+.fam-edit textarea{min-height:120px}
+
 /* Hero */
 .phase-hero{margin-top:14px}
 .phase-hero .age{font-family:var(--serif);font-size:clamp(2rem,9vw,2.6rem);line-height:1.1}
@@ -579,7 +582,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function freshMeta(){
   return {
     settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:'', ldPhone:'', callRule:5},
-    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, updatedAt:0
+    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, famSent:{}, updatedAt:0
   };
 }
 function normalizeMeta(m){
@@ -1050,6 +1053,7 @@ function viewToday(){
     ${dayNav()}
     ${urgentBanner(k)}
     ${past ? '' : birthCheckCard()}
+    ${past ? '' : announceCard()}
     ${hero}
     ${past ? '' : goTimeCard()}
     ${past ? '' : '<div id="loop-slot"></div>'}
@@ -1879,9 +1883,41 @@ function emergencyBox(){
     <p class="small mt"><b>Call labor and delivery now</b> for green, brown or bad-smelling fluid, a fever, a bad headache or vision changes, constant severe pain, or if the baby is moving less.</p>
     <a class="btn danger" href="tel:911" style="width:100%;text-decoration:none;display:block;margin-top:8px">Call 911</a></div>`;
 }
-function familyText(){
-  const l = LB();
-  return `${l && l.kind === 'water' ? 'Christina’s water broke' : 'Christina is in labor'}${l ? ` (${fmtClock(l.start)})` : ''}! We’re ${l && l.leftAt ? 'heading to' : 'getting ready to go to'} ${H().info.hospital || 'the hospital'}. We’ll update you when we can. Please text instead of calling. ❤️`;
+// Texts for immediate family, one per stage. Viet sends them; "quiet" puts the phone away for delivery.
+const VISIT_TEXT = 'If you’ve been sick or around anyone who’s sick, please wait a week before visiting. If you’re healthy, we’d still ask you to wear a mask around Xander.';
+function familyTexts(){
+  const l = LB() || state.meta.laborLog || {}, hosp = H().info.hospital ? H().info.hospital.split(',')[0] : 'the hospital';
+  const name = S().name || 'Christina', bw = birthWeight(), bt = H().info.birthTime;
+  return [
+    {id:'start', title:'We’re in labor', when:'Right away',
+      text: l.kind === 'water'
+        ? `Hi family! ${name}’s water broke${l.start ? ` at ${fmtClock(l.start)}` : ''} 💜 Things are getting started. We’ll keep you posted, and please keep this between immediate family for now.`
+        : `Hi family! ${name} is in labor 💜 Contractions started${l.start ? ` around ${fmtClock(l.start)}` : ''} and we’re timing them at home for now. We’ll keep you posted, and please keep this between immediate family for now.`},
+    {id:'leaving', title:'Heading in', when:'When you leave',
+      text:`We’re heading to ${hosp} now. ${name} is doing great. Next update once she’s settled in.`},
+    {id:'admitted', title:'Settled in', when:'Once you’re in a room',
+      text:`We’re checked in at ${hosp} and settled in our room. ${name} is doing well. Texts are welcome, but we may be slow to reply. No calls for now, please.`},
+    {id:'quiet', title:'Going quiet for delivery', when:'When it’s time to push', quiet:true,
+      text:`It’s almost time! I’m putting my phone away now so I can be fully with ${name}. The next text will be the big news. ❤️`},
+    {id:'born', title:'He’s here!', when:'After Xander arrives',
+      text:`Xander is here! 💙${bt ? ` Born at ${fmtTime(bt)}` : ''}${bw ? `, ${fmtLbOz(bw)}` : ''}. Mom and baby are doing well. Photos coming soon. Please give us some time to rest before calling or visiting. ${VISIT_TEXT}`},
+    {id:'visits', title:'Visiting and health', when:'Before anyone visits',
+      text:`Thank you all for the love! A few asks before visiting: ${VISIT_TEXT} Please wash your hands when you arrive, and text before coming over. 💙`}
+  ];
+}
+function familyText(){ return familyTexts()[0].text; }
+let famOpen = null;
+function familyUpdatesHTML(ids){
+  const sent = state.meta.famSent || {};
+  return `<div class="card mt"><div class="top"><h3>Family updates</h3><span class="small muted">Immediate family</span></div>
+    <p class="small muted mt">Tap one to preview, edit and send it to your family group text.</p>
+    ${familyTexts().filter(t => ids.includes(t.id)).map(t => `<div class="fam ${sent[t.id] ? 'sent' : ''}">
+      <button class="ready-row ${sent[t.id] ? 'ok' : ''}" data-famopen="${t.id}" type="button"><span class="ready-ic" aria-hidden="true">${sent[t.id] ? '✅' : t.quiet ? '🤫' : '💬'}</span>
+        <span class="ready-txt"><b>${esc(t.title)}</b><small>${sent[t.id] ? `Sent ${fmtClock(sent[t.id])}` : esc(t.when)}</small></span><span class="ready-go" aria-hidden="true">${famOpen === t.id ? '⌄' : '›'}</span></button>
+      ${famOpen === t.id ? `<div class="fam-edit"><textarea id="fam-text">${esc(t.text)}</textarea>
+        <div class="row mt"><button class="btn" data-famsend="${t.id}" type="button">${navigator.share ? 'Send…' : 'Copy text'}</button>${navigator.share ? `<button class="btn ghost" data-famcopy="${t.id}" type="button">Copy</button>` : ''}</div>
+        ${t.quiet ? `<p class="small muted mt">Sending this turns on quiet mode: the card shrinks to just the essentials so you can be with ${esc(S().name || 'Christina')}.</p>` : ''}</div>` : ''}
+    </div>`).join('')}</div>`;
 }
 function goTimeCard(){
   if(!laborWindow()) return '';
@@ -1897,12 +1933,20 @@ function goTimeCard(){
         <div class="chips mt">${[['neg','Negative'],['pos','Positive'],['unknown','Don’t know yet']].map(([k, t]) => `<button class="chip" data-gbs="${k}" aria-pressed="${H().info.gbs === k}">${t}</button>`).join('')}</div></div>
     </div>`;
   }
+  if(l.quiet && !l.showAll){
+    return `<div class="card mt" style="border:2px solid var(--violet);text-align:center">
+        <div class="phase-hero" style="margin-top:4px"><div class="age">Phone down.</div><p class="small mt">You’re with ${esc(S().name || 'Christina')} now. Family knows the next text is the big news.</p></div>
+        <div class="feed-live mt" id="labor-live">${fmtDur(Date.now() - l.start)}</div>
+        <div class="feed-btns"><button class="btn" data-lbborn="1" type="button">👶 Xander is here!</button><button class="btn ghost" data-lbshowall="1" type="button">Show everything</button></div>
+      </div>${emergencyBox()}`;
+  }
   const steps = LABOR_STEPS[l.kind] || LABOR_STEPS.water, done = l.done || {};
   const warn = l.kind === 'water' ? fluidWarn(l) : [];
   const ct = ctActive() ? ctStats(ctSession()) : null;
   const box = (id, title, sub) => `<button class="hcheck ${done[id] ? 'on' : ''}" data-lbstep="${id}" aria-pressed="${!!done[id]}"><span class="box" aria-hidden="true">${done[id] ? '✓' : ''}</span><span><b>${esc(title)}</b><small>${esc(sub)}${done[id] && typeof done[id] === 'number' ? ` · done ${fmtClock(done[id])}` : ''}</small></span></button>`;
   return `<div class="card mt" style="border:2px solid var(--violet)">
       <div class="top"><h3>${l.kind === 'water' ? '💧 Water broke' : '⏱️ Labor started'}</h3><span class="feed-side">${fmtClock(l.start)}</span></div>
+      <button class="btn ghost mt" data-lbundo="1" type="button" style="width:100%;min-height:42px">↩︎ ${Date.now() - l.start < 15*60000 ? 'Tapped by mistake? Undo' : 'Not labor after all? End go time'}</button>
       <div class="feed-live mt" id="labor-live">${fmtDur(Date.now() - l.start)}</div>
       <p class="small muted">since ${l.kind === 'water' ? 'her water broke' : 'contractions started'}${l.by ? ` · started by ${esc(l.by)}` : ''}${H().info.gbs ? ` · GBS ${H().info.gbs === 'pos' ? 'positive (they’ll likely want her in soon for antibiotics)' : H().info.gbs === 'neg' ? 'negative' : 'unknown'}` : ''}</p>
       ${warn.map(w => `<div class="urgent mt" role="alert"><p><strong>${esc(w)}</strong></p></div>`).join('')}
@@ -1914,9 +1958,10 @@ function goTimeCard(){
       <div class="feed-btns"><button class="btn ghost" data-goto="body" data-focus="contractions" type="button">⏱️ Contraction timer${ct && ct.avgInt ? ` · ${fmtMin(ct.avgInt)} apart` : ''}</button>
         <button class="btn ghost" data-lbleft="1" type="button">${l.leftAt ? `🚗 Left ${fmtClock(l.leftAt)}` : '🚗 We’re leaving'}</button></div>
       ${H().info.hospital ? `<p class="small mt">🏥 ${esc(H().info.hospital)}</p>` : ''}
-      <div class="row mt"><button class="btn ghost" data-lbcopy="1" type="button">Copy text for family</button><button class="btn ghost" data-hosp="prefs" type="button">Birth preferences</button></div>
+      <div class="row mt"><button class="btn ghost" data-hosp="prefs" type="button">Birth preferences</button>${l.quiet ? `<button class="btn ghost" data-lbshowall="1" type="button">Back to quiet mode</button>` : ''}</div>
       <div class="feed-btns"><button class="btn" data-lbborn="1" type="button">👶 Xander is here!</button><button class="btn ghost" data-lbend="1" type="button">False alarm</button></div>
     </div>
+    ${familyUpdatesHTML(['start','leaving','admitted','quiet'])}
     ${emergencyBox()}${lamazeTips()}`;
 }
 
@@ -2290,6 +2335,12 @@ function hospProgress(){
 
 // A saved birth date only counts once someone confirms he's born ("Xander is here!" or the prompt).
 function bornKey(){ const i = H().info; return i.birthDate && i.born ? i.birthDate : null; }
+function announceCard(){
+  const b = bornKey(); if(!b || state.meta.announceDone) return '';
+  if((parseKey(todayKey()) - parseKey(b)) / 86400000 > 7) return '';
+  return familyUpdatesHTML(['born','visits']).replace('<div class="card mt">', '<div class="card mt" style="border:2px solid var(--violet)">')
+    + `<button class="linkish" data-announcedone="1" type="button" style="margin-top:6px">Hide family updates</button>`;
+}
 function birthCheckCard(){
   const i = H().info;
   if(!i.birthDate || i.born) return '';
@@ -2908,19 +2959,43 @@ $('#app').addEventListener('click', async e => {
   }
   if(ds.laborstart){
     state.meta.labor = {kind:ds.laborstart, start:Date.now(), by:who(), done:{time:Date.now()}};
-    touchMeta(); render(); window.scrollTo(0,0); if(navigator.vibrate) navigator.vibrate([40,60,40]); return;
+    touchMeta(); render(); window.scrollTo(0,0); if(navigator.vibrate) navigator.vibrate([40,60,40]);
+    toast(ds.laborstart === 'water' ? 'Go time: water broke' : 'Go time: contractions started', () => { state.meta.labor = null; touchMeta(); });
+    return;
   }
   if(ds.gbs){ H().info.gbs = ds.gbs; touchMeta(); render(); return; }
   if(ds.lbstep){ const l = LB(); if(!l) return; l.done ||= {}; if(l.done[ds.lbstep]) delete l.done[ds.lbstep]; else l.done[ds.lbstep] = Date.now(); touchMeta(); render(); return; }
   if(ds.fluid){ const l = LB(); if(!l) return; l[ds.fluid] = l[ds.fluid] === ds.val ? undefined : ds.val; if(l[ds.fluid] === undefined) delete l[ds.fluid];
     l.done ||= {}; if(l.color) l.done.fluid = l.done.fluid || Date.now(); touchMeta(); render(); const w = fluidWarn(l); if(w.length) toast(w[0]); return; }
   if(ds.lbleft){ const l = LB(); if(!l) return; l.leftAt = l.leftAt ? undefined : Date.now(); if(!l.leftAt) delete l.leftAt; l.done ||= {}; if(l.leftAt) l.done.leave = l.leftAt; touchMeta(); render(); return; }
-  if(ds.lbcopy){ toast(await copyText(familyText()) ? 'Copied. Paste it into your family text.' : 'Couldn’t copy on this device'); return; }
+  if(ds.famopen){ famOpen = famOpen === ds.famopen ? null : ds.famopen; render(); document.getElementById('fam-text')?.closest('.fam')?.scrollIntoView({block:'center'}); return; }
+  if(ds.famsend || ds.famcopy){
+    const id = ds.famsend || ds.famcopy, text = val('fam-text') || (familyTexts().find(t => t.id === id) || {}).text || '';
+    let ok = false;
+    if(ds.famsend && navigator.share){ try{ await navigator.share({text}); ok = true; }catch(err){ if(err && err.name === 'AbortError') return; } }
+    if(!ok) ok = await copyText(text);
+    if(!ok){ toast('Couldn’t share or copy on this device'); return; }
+    state.meta.famSent = {...(state.meta.famSent || {}), [id]: Date.now()};
+    if(id === 'quiet' && LB()){ LB().quiet = true; LB().showAll = false; }
+    famOpen = null; touchMeta(); render(); window.scrollTo(0,0);
+    toast(id === 'quiet' ? 'Sent. Phone down — be with her. 💜' : ds.famcopy || !navigator.share ? 'Copied. Paste it into your family group text.' : 'Sent'); return;
+  }
+  if(ds.lbshowall){ const l = LB(); if(l){ l.showAll = !l.showAll; touchMeta(); render(); window.scrollTo(0,0); } return; }
+  if(ds.announcedone){ state.meta.announceDone = true; touchMeta(); render(); return; }
   if(ds.lbborn){
     if(!confirm('Mark Xander as born today? This turns on feeding and diaper tracking.')) return;
     const l = LB(); state.meta.laborLog = {...(l || {}), bornAt: Date.now()}; state.meta.labor = null;
     H().info.birthDate = todayKey(); H().info.born = true; H().info.birthTime = `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
     touchMeta(); render(); window.scrollTo(0,0); toast('Congratulations! Add his birth weight in Log → Baby → Growth when you have it.'); return;
+  }
+  if(ds.lbundo){
+    const l = LB(); if(!l) return;
+    const recent = Date.now() - l.start < 15*60000;
+    if(!recent && !confirm('End go time? The plan and its notes will be cleared from Today.')) return;
+    const keep = l; state.meta.labor = null;
+    if(!recent) state.meta.laborLog = {...keep, endedAt: Date.now(), falseAlarm: true};
+    touchMeta(); render(); window.scrollTo(0,0);
+    toast('Go time cleared', () => { state.meta.labor = keep; touchMeta(); }); return;
   }
   if(ds.lbend){ if(confirm('End go-time mode? (False alarm)')){ state.meta.laborLog = {...(LB() || {}), endedAt: Date.now(), falseAlarm: true}; state.meta.labor = null; touchMeta(); render(); } return; }
   if(ds.setwho){ lsSet(LS_WHO, ds.setwho); render(); toast(`This phone is ${ds.setwho}’s`); return; }
