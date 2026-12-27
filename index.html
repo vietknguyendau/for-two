@@ -240,6 +240,10 @@ input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-rad
 .ct-row .when b{display:block;color:var(--ink);font-size:.9rem}
 .ct-live{font-variant-numeric:tabular-nums}
 
+/* Hero */
+.phase-hero{margin-top:14px}
+.phase-hero .age{font-family:var(--serif);font-size:clamp(2rem,9vw,2.6rem);line-height:1.1}
+
 /* Growing up */
 .gr-head{background:var(--violet-soft);border-radius:16px;padding:16px;margin-top:12px}
 .gr-head .age{font-family:var(--serif);font-size:2rem;line-height:1.1}
@@ -1009,66 +1013,37 @@ function viewTimeline(){
 }
 
 function viewToday(){
-  const preg = pregnancy();
-  const tasks = state.meta.tasks, k = activeKey(), past = isPast();
-  const doneCount = tasks.filter(t => progress(t, k) >= 1).length;
-  let center;
-  if(preg && !preg.invalid){
-    center = `<div class="wk">Week ${preg.week}</div>
-      <div class="wk-sub">${preg.dayIn ? `and ${preg.dayIn} day${preg.dayIn>1?'s':''}, `:''}trimester ${preg.tri}<br>${preg.daysLeft > 0 ? `${preg.daysLeft} day${preg.daysLeft === 1 ? '' : 's'} to go` : preg.daysLeft === 0 ? 'Due today' : `${-preg.daysLeft} days past due`}</div>`;
+  const preg = pregnancy(), k = activeKey(), past = isPast();
+  let hero;
+  if(bornKey()){
+    hero = `<div class="phase-hero"><span class="small muted">Born ${fmtDate(bornKey(), {month:'short', day:'numeric'})}</span><div class="age">Xander, day ${dayOfLife()}</div></div>`;
+  } else if(preg && !preg.invalid){
+    hero = `<div class="phase-hero"><span class="small muted">Week ${preg.week}${preg.dayIn ? `+${preg.dayIn}` : ''} · trimester ${preg.tri}</span>
+      <div class="age">${preg.daysLeft > 1 ? `${preg.daysLeft} days to go` : preg.daysLeft === 1 ? 'Due tomorrow' : preg.daysLeft === 0 ? 'Due today' : `${-preg.daysLeft} day${preg.daysLeft === -1 ? '' : 's'} past due`}</div>
+      <button class="linkish" data-goto="more" data-focus="dueDate">Change due date</button></div>`;
   } else {
-    center = `<div class="wk">Today</div><button class="linkish" data-goto="more" data-focus="dueDate">Add your due date</button>`;
+    hero = `<div class="phase-hero"><div class="age">Today</div><button class="linkish" data-goto="more" data-focus="dueDate">Add your due date</button></div>`;
   }
-  center += `<div class="done-line">${doneCount} of ${tasks.length} goals done${past ? `<br><span class="muted small">${dayLabel(k)}</span>` : ''}</div>`;
-
-  const nm = nowMinutes();
-  const open = past ? [] : tasks.filter(t => t.time && progress(t) < 1).sort((a,b) => toMinutes(a.time) - toMinutes(b.time));
-  const overdue = open.filter(t => toMinutes(t.time) <= nm);
-  const next = open.find(t => toMinutes(t.time) > nm);
-  let nextHTML = '';
-  if(overdue.length) nextHTML = `<div class="next"><span aria-hidden="true">⏰</span><span><strong>${esc(overdue[0].name)}</strong> was planned for ${fmtTime(overdue[0].time)}${overdue.length>1?` (+${overdue.length-1} more)`:''}</span></div>`;
-  else if(next) nextHTML = `<div class="next"><span aria-hidden="true">${esc(next.icon)}</span><span>Up next: <strong>${esc(next.name)}</strong> at ${fmtTime(next.time)}</span></div>`;
-  else if(!past && doneCount === tasks.length && tasks.length) nextHTML = `<div class="next"><span aria-hidden="true">🌷</span><span><strong>Every goal done today.</strong> Rest easy.</span></div>`;
-
   const appt = nextAppt();
   let apptHTML = '';
   if(!past && appt && (parseKey(appt.date) - parseKey(todayKey())) / 86400000 <= 14){
     const qs = state.meta.questions.filter(q => !q.done).length;
     apptHTML = `<div class="next"><span aria-hidden="true">🩺</span><span><strong>${esc(appt.title)}</strong> ${appt.date === todayKey() ? 'today' : fmtDate(appt.date)}${appt.time ? ` at ${fmtTime(appt.time)}`:''}${qs ? `. ${qs} question${qs>1?'s':''} saved.`:''}</span></div>`;
   }
-
   const cals = calsOn(k), target = calTarget();
-  const calHTML = `<div class="card mt"><div class="top"><h3>Calories</h3><button class="linkish" data-goto="log">Log food</button></div>
+  const calHTML = bornKey() ? '' : `<div class="card mt"><div class="top"><h3>Calories</h3><button class="linkish" data-goto="log">Log food</button></div>
       <div class="meter"><i style="width:${Math.min(100, cals/target*100)}%"></i></div>
       <p class="small muted">${num(cals)} of about ${num(target)} ${past ? 'that day' : 'today'}</p></div>`;
-
-  const tasksHTML = tasks.map(t => {
-    const v = day(k).done[t.id] || 0, full = v >= t.target;
-    const late = !past && t.time && !full && toMinutes(t.time) <= nm;
-    const meta = [
-      t.target > 1 ? `${v} of ${t.target} ${esc(t.unit||'')}`.trim() : (full ? 'Done' : 'Tap when done'),
-      t.time ? fmtTime(t.time) : ''
-    ].filter(Boolean).join(' · ');
-    return `<div class="task ${full?'done':''}">
-      <button class="task-main" data-act="tap" data-id="${esc(t.id)}" aria-pressed="${full}">
-        <span class="check" data-check="${esc(t.id)}" aria-hidden="true">${full ? '✓' : esc(t.icon)}</span>
-        <span><span class="t-name">${esc(t.name)}</span><span class="t-meta ${late?'late':''}">${meta}</span></span>
-      </button>
-      ${t.target > 1 ? `<div class="stepper"><button data-act="dec" data-id="${esc(t.id)}" aria-label="Remove one ${esc(t.name)}">−</button><button class="count" data-act="set" data-id="${esc(t.id)}" aria-label="Set ${esc(t.name)} count">${v}</button><button data-act="inc" data-id="${esc(t.id)}" aria-label="Add one ${esc(t.name)}">+</button></div>` : ''}
-    </div>`;
-  }).join('');
-
   return `${pinGate()}<header class="top"><h1>Hi, ${esc(who() || S().name || 'there')}</h1>
       <span class="date">${new Date().toLocaleDateString(undefined,{weekday:'long', month:'short', day:'numeric'})}</span></header>
     ${dayNav()}
     ${urgentBanner(k)}
+    ${past ? '' : birthCheckCard()}
+    ${hero}
     ${past ? '' : goTimeCard()}
     ${past ? '' : '<div id="loop-slot"></div>'}
-    <div class="ring-wrap">${ringSVG()}<div class="ring-center"><div>${center}</div></div></div>
     ${!past && ctActive() ? `<div class="next"><span aria-hidden="true">⏱️</span><span style="flex:1"><strong>Timing contractions.</strong> ${(() => { const st = ctStats(ctSession()); return st.avgInt ? `About ${fmtMin(st.avgInt)} apart.` : ''; })()}</span><button class="linkish" data-goto="body" data-focus="contractions">Open</button></div>` : ''}
-    ${nextHTML}${apptHTML}${past ? '' : (state.meta.feedSession ? feedCard() + reportCard() : reportCard() + feedCard()) + insCard() + growCard() + hospCard() + todoHTML()}${calHTML}
-    <h2>Daily goals</h2>
-    <div class="tasks">${tasksHTML || `<div class="empty">No goals yet. Add some in More.</div>`}</div>`;
+    ${apptHTML}${past ? '' : (state.meta.feedSession ? feedCard() + reportCard() : reportCard() + feedCard()) + insCard() + growCard() + hospCard() + todoHTML()}${calHTML}`;
 }
 
 /* ==================================================================
@@ -1251,11 +1226,7 @@ let feedForm = null, feedEdit = null, careEdit = null, careForm = null, bottleOz
 const who = () => lsGet(LS_WHO) || '';
 const LS_SEEN = 'for-two-seen', LS_FEEDREM = 'for-two-feedrem';
 let seenMark = Number(lsGet(LS_SEEN) || 0);
-function showFeeds(){
-  if(H().info.birthDate) return true;
-  const p = pregnancy();
-  return !!(p && !p.invalid && p.daysLeft <= 21);
-}
+function showFeeds(){ return !!bornKey(); }
 const CARE = {
   wet:   {icon:'💧', label:'Wet diaper', chip:'Wet'},
   dirty: {icon:'💩', label:'Dirty diaper', chip:'Dirty'},
@@ -1340,7 +1311,7 @@ function longestSleep(from){
   return best;
 }
 function dayOfLife(){
-  const b = H().info.birthDate; if(!b) return null;
+  const b = bornKey(); if(!b) return null;
   return Math.round((parseKey(todayKey()) - parseKey(b)) / 86400000) + 1;
 }
 // Daily diaper benchmarks from the Baby care guide.
@@ -1619,10 +1590,10 @@ function weighLb(g){ return (Number(g.lb) || 0) + (Number(g.oz) || 0) / 16; }
 function fmtLbOz(lb){ const whole = Math.floor(lb), oz = Math.round((lb - whole) * 16 * 10) / 10; return oz >= 16 ? `${whole + 1} lb 0 oz` : whole ? `${whole} lb ${oz} oz` : `${oz} oz`; }
 function growthList(){ return [...(state.meta.babyGrowth || [])].sort((a, b) => a.date.localeCompare(b.date)); }
 function birthWeight(){
-  const g = growthList(), b = g.find(x => x.birth) || (H().info.birthDate && g.find(x => x.date === H().info.birthDate));
+  const g = growthList(), b = g.find(x => x.birth) || (bornKey() && g.find(x => x.date === bornKey()));
   return b && weighLb(b) ? weighLb(b) : null;
 }
-function ageMonthsAt(dateKey){ const b = H().info.birthDate; return b ? (parseKey(dateKey) - parseKey(b)) / (86400000 * 30.4375) : null; }
+function ageMonthsAt(dateKey){ const b = bornKey(); return b ? (parseKey(dateKey) - parseKey(b)) / (86400000 * 30.4375) : null; }
 function pctBand(lb, months){
   const p = whoAt(months), names = ['3rd','15th','50th','85th','97th'];
   if(lb < p[0]) return 'below the 3rd percentile';
@@ -1639,7 +1610,7 @@ function birthWeightStatus(){
 }
 function growthChart(){
   const pts = growthList().filter(g => weighLb(g)).map(g => ({m: ageMonthsAt(g.date), lb: weighLb(g)})).filter(p => p.m !== null && p.m >= -0.1);
-  if(!H().info.birthDate) return `<p class="small muted mt">Add his birth date (More → Hospital and birth → Paperwork) to see the growth chart.</p>`;
+  if(!bornKey()) return `<p class="small muted mt">Add his birth date (More → Hospital and birth → Paperwork) to see the growth chart.</p>`;
   const maxM = Math.min(24, Math.max(3, Math.ceil(Math.max(0, ...pts.map(p => p.m)) + 1)));
   const W = 340, Hh = 220, L = 34, R = 10, T = 10, B = 26;
   const maxLb = Math.ceil(whoAt(maxM)[4] + 1), minLb = Math.max(0, Math.floor(whoAt(0)[0] - 1));
@@ -1754,7 +1725,7 @@ function longestSleepIn(from, to){
   return best;
 }
 function viewPedReport(){
-  const keys = daysBack(reportDays).reverse(), b = H().info.birthDate;
+  const keys = daysBack(reportDays).reverse(), b = bornKey();
   const g = growthList().filter(x => weighLb(x)), last = g[g.length - 1], bw = birthWeight(), st = birthWeightStatus();
   const health = keys.flatMap(k => (state.days[k]?.care || []).map(c => ({...c, k}))).filter(c => ['temp','med','visit','vaccine','note','spit','fussy','solid'].includes(c.type) || stoolWarn(c)).sort((a, z) => a.ts - z.ts);
   const age = b ? ageText(ageMonths()) : '';
@@ -1819,7 +1790,7 @@ function viewPumping(){
    Go time: what to do when her water breaks or labor starts (shared between phones)
 ================================================================== */
 function laborWindow(){
-  if(H().info.birthDate) return false;
+  if(bornKey()) return false;
   const p = pregnancy();
   return !!(p && !p.invalid && p.daysLeft <= 28);
 }
@@ -2305,8 +2276,18 @@ function hospProgress(){
   const ids = HOSP().checklist.flatMap(g => g.items.map(([id]) => `c:${g.id}:${id}`)).concat(H().custom.map(c => `x:${c.id}`));
   return {done: ids.filter(k => H().done[k]).length, total: ids.length};
 }
+
+// A saved birth date only counts once someone confirms he's born ("Xander is here!" or the prompt).
+function bornKey(){ const i = H().info; return i.birthDate && i.born ? i.birthDate : null; }
+function birthCheckCard(){
+  const i = H().info;
+  if(!i.birthDate || i.born) return '';
+  return `<div class="card mt" style="border:2px solid var(--caution)"><h3>Is Xander here yet?</h3>
+    <p class="small mt">A birth date of <b>${fmtDate(i.birthDate, {month:'long', day:'numeric'})}</b> is saved, so parts of the app thought he was born.</p>
+    <div class="feed-btns"><button class="btn ghost" data-borncheck="no" type="button">Not yet, clear it</button><button class="btn" data-borncheck="yes" type="button">Yes, he’s here</button></div></div>`;
+}
 function insDeadline(){
-  const b = H().info.birthDate; if(!b) return null;
+  const b = bornKey(); if(!b) return null;
   const d = parseKey(b); d.setDate(d.getDate() + 30); return d;
 }
 function insCard(){
@@ -2405,7 +2386,7 @@ let growOpen = false, growTab = 'now', growCat = 'all', growEdit = null;
 const GR = () => window.GROW || {cats:{}, stages:[], items:[]};
 const GS = () => state.meta.grow;
 const kidName = () => 'Xander';
-function growBirth(){ const b = H().info.birthDate; return b ? {key:b, real:true} : (S().dueDate ? {key:S().dueDate, real:false} : null); }
+function growBirth(){ const b = bornKey(); return b ? {key:b, real:true} : (S().dueDate ? {key:S().dueDate, real:false} : null); }
 function ageMonths(){
   const b = growBirth(); if(!b) return null;
   const bd = parseKey(b.key), t = new Date();
@@ -2895,6 +2876,10 @@ $('#app').addEventListener('click', async e => {
   if(ds.looktext){ look.text = ds.looktext; saveLook(); render(); return; }
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
+  if(ds.borncheck){
+    if(ds.borncheck === 'yes') H().info.born = true; else { delete H().info.birthDate; delete H().info.born; }
+    touchMeta(); render(); toast(ds.borncheck === 'yes' ? 'Congratulations! Baby tracking is on.' : 'Cleared. Go-time mode is back.'); return;
+  }
   if(ds.laborstart){
     state.meta.labor = {kind:ds.laborstart, start:Date.now(), by:who(), done:{time:Date.now()}};
     touchMeta(); render(); window.scrollTo(0,0); if(navigator.vibrate) navigator.vibrate([40,60,40]); return;
@@ -2908,7 +2893,7 @@ $('#app').addEventListener('click', async e => {
   if(ds.lbborn){
     if(!confirm('Mark Xander as born today? This turns on feeding and diaper tracking.')) return;
     const l = LB(); state.meta.laborLog = {...(l || {}), bornAt: Date.now()}; state.meta.labor = null;
-    H().info.birthDate = todayKey(); H().info.birthTime = `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
+    H().info.birthDate = todayKey(); H().info.born = true; H().info.birthTime = `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
     touchMeta(); render(); window.scrollTo(0,0); toast('Congratulations! Add his birth weight in Log → Baby → Growth when you have it.'); return;
   }
   if(ds.lbend){ if(confirm('End go-time mode? (False alarm)')){ state.meta.laborLog = {...(LB() || {}), endedAt: Date.now(), falseAlarm: true}; state.meta.labor = null; touchMeta(); render(); } return; }
@@ -3220,7 +3205,13 @@ $('#app').addEventListener('change', async e => {
   }
   if(ds.qtoggle){ const q = state.meta.questions.find(x => x.id === ds.qtoggle); if(q){ q.done = el.checked; touchMeta(); render(); } return; }
   if(el.id === 'feel-note'){ const k = activeKey(); day(k).note = el.value; touchDay(k); return; }
-  if(ds.hinfo){ H().info[ds.hinfo] = el.value.trim(); touchMeta(); return; }
+  if(ds.hinfo){
+    if(ds.hinfo === 'birthDate' && el.value && !H().info.born){
+      if(!confirm('Only fill this in once Xander is born. Is he here?')){ el.value = ''; return; }
+      H().info.born = true;
+    }
+    H().info[ds.hinfo] = el.value.trim(); touchMeta(); render(); return;
+  }
   if(ds.hprefnotes){ H().prefNotes = el.value; touchMeta(); return; }
   if(ds.photofor){
     const file = el.files && el.files[0], c = findCare(ds.k, ds.photofor); if(!file || !c) return;
@@ -3272,7 +3263,7 @@ function notify(title, body, tag){
 function checkReminders(){
   const nm = nowMinutes(), d = day(), tk = todayKey();
   let changed = false;
-  state.meta.tasks.forEach(t => {
+  [].forEach(t => {   // daily-goal reminders retired with the goals list
     if(!t.time || progress(t) >= 1 || d.notified[t.id]) return;
     const tm = toMinutes(t.time);
     if(nm >= tm && nm - tm < 90){ d.notified[t.id] = true; changed = true; notify(`${t.icon} ${t.name}`, 'Open the app to check it off.', t.id); }
