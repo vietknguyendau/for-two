@@ -564,7 +564,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function freshMeta(){
   return {
     settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:'', ldPhone:'', callRule:5},
-    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, updatedAt:0
+    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, updatedAt:0
   };
 }
 function normalizeMeta(m){
@@ -1015,7 +1015,7 @@ function viewToday(){
   let center;
   if(preg && !preg.invalid){
     center = `<div class="wk">Week ${preg.week}</div>
-      <div class="wk-sub">${preg.dayIn ? `and ${preg.dayIn} day${preg.dayIn>1?'s':''}, `:''}trimester ${preg.tri}<br>${preg.daysLeft > 0 ? `${preg.daysLeft} days to go` : preg.daysLeft === 0 ? 'Due today' : `${-preg.daysLeft} days past due`}</div>`;
+      <div class="wk-sub">${preg.dayIn ? `and ${preg.dayIn} day${preg.dayIn>1?'s':''}, `:''}trimester ${preg.tri}<br>${preg.daysLeft > 0 ? `${preg.daysLeft} day${preg.daysLeft === 1 ? '' : 's'} to go` : preg.daysLeft === 0 ? 'Due today' : `${-preg.daysLeft} days past due`}</div>`;
   } else {
     center = `<div class="wk">Today</div><button class="linkish" data-goto="more" data-focus="dueDate">Add your due date</button>`;
   }
@@ -1058,10 +1058,11 @@ function viewToday(){
     </div>`;
   }).join('');
 
-  return `${pinGate()}<header class="top"><h1>Hi, ${esc(S().name || 'there')}</h1>
+  return `${pinGate()}<header class="top"><h1>Hi, ${esc(who() || S().name || 'there')}</h1>
       <span class="date">${new Date().toLocaleDateString(undefined,{weekday:'long', month:'short', day:'numeric'})}</span></header>
     ${dayNav()}
     ${urgentBanner(k)}
+    ${past ? '' : goTimeCard()}
     ${past ? '' : '<div id="loop-slot"></div>'}
     <div class="ring-wrap">${ringSVG()}<div class="ring-center"><div>${center}</div></div></div>
     ${!past && ctActive() ? `<div class="next"><span aria-hidden="true">⏱️</span><span style="flex:1"><strong>Timing contractions.</strong> ${(() => { const st = ctStats(ctSession()); return st.avgInt ? `About ${fmtMin(st.avgInt)} apart.` : ''; })()}</span><button class="linkish" data-goto="body" data-focus="contractions">Open</button></div>` : ''}
@@ -1811,6 +1812,130 @@ function viewPumping(){
     <p class="small muted mt">Pumped milk adds to the stash; breast-milk bottles marked “from stash” take it out. Recount the freezer now and then and set the number here.</p>
     ${pumps.length ? `<ul class="list mt">${pumps.map(p => `<li><span class="when">${fmtDate(p.k, {month:'numeric', day:'numeric'})}<br>${fmtClock(p.ts)}</span><span class="what">${esc(pumpTitle(p))}<span>${p.min ? `${p.min} min · ` : ''}${esc(p.by || '')}</span></span><button class="x" data-pumpdel="${p.id}" data-k="${p.k}" aria-label="Delete session">×</button></li>`).join('')}</ul>`
       : `<div class="empty mt">No pumping sessions yet. Her protocol starts pumping at about 1 month.</div>`}`;
+}
+
+
+/* ==================================================================
+   Go time: what to do when her water breaks or labor starts (shared between phones)
+================================================================== */
+function laborWindow(){
+  if(H().info.birthDate) return false;
+  const p = pregnancy();
+  return !!(p && !p.invalid && p.daysLeft <= 28);
+}
+const LB = () => state.meta.labor || null;
+const FLUID = {
+  color: [['clear','Clear or pale pink'],['green','Green or brown'],['blood','Bloody (more than streaks)']],
+  odor:  [['none','No smell'],['foul','Bad smell']],
+  amount:[['trickle','Trickle'],['gush','Gush']]
+};
+function fluidWarn(l){
+  const w = [];
+  if(l.color === 'green') w.push('Green or brown fluid can mean the baby passed stool. Call labor and delivery now and expect to go in right away.');
+  if(l.color === 'blood') w.push('Bloody fluid or bright red bleeding: call labor and delivery now. Heavy bleeding (soaking a pad in an hour): call 911.');
+  if(l.odor === 'foul') w.push('A bad smell can mean infection. Call labor and delivery now.');
+  return w;
+}
+function goReadiness(){
+  const pr = hospProgress(), phone = (S().ldPhone || '').trim(), hosp = H().info.hospital;
+  const items = [
+    [!!phone, 'Labor and delivery number saved', 'More → About you'],
+    [!!hosp, 'Hospital and entrance saved', 'Hospital and birth → Preferences'],
+    [!!H().done['c:baby:carseat'], 'Car seat installed', 'Hospital checklist'],
+    [!!H().done['c:ready:bagcar'], 'Bags in the car or by the door', 'Hospital checklist'],
+    [Object.values(H().prefs || {}).some(Boolean), 'Birth preferences filled in', 'Hospital and birth → Preferences'],
+    [!!H().info.gbs, 'Group B strep result known', 'Tap below']
+  ];
+  return {items, pr};
+}
+function callBtn(label = 'Call labor and delivery'){
+  const phone = (S().ldPhone || '').trim();
+  return phone ? `<a class="btn" href="tel:${esc(phone.replace(/[^0-9+]/g,''))}" data-lbcall="1" style="width:100%;text-decoration:none;display:block">📞 ${label}</a>`
+    : `<button class="btn" data-goto="more" data-focus="ldPhone" type="button" style="width:100%">Add the labor and delivery number first</button>`;
+}
+const LABOR_STEPS = {
+  water: [
+    ['time','Note the time','The app saved it when you tapped. This is the number they’ll ask for first.'],
+    ['fluid','Check the fluid (COAT: color, odor, amount, time)','Pick below. Clear or pale pink with no smell is what you want to see.'],
+    ['call','Call labor and delivery','Most OBs want a call as soon as the water breaks, even without contractions. Tell them the time, the fluid, her GBS result, and how she feels. Write down what they say.'],
+    ['pad','Pad, not a tampon; no bath','A pad lets you watch the color. Showers are fine, baths and anything inside are not.'],
+    ['timer','Start timing contractions','Tap the timer below at the start of each one. Contractions often start within hours.'],
+    ['bags','Grab the bags','Phone chargers, IDs and insurance cards, her pillow, the birth preferences printout.'],
+    ['car','Get the car ready','A towel or puppy pad on her seat, car seat base in, gas in the tank.'],
+    ['leave','Leave when they tell you to','Drive calmly and wear seat belts. If it’s green, bloody or smells bad, go now.']
+  ],
+  contractions: [
+    ['timer','Time the contractions','Tap at the start and end of each one. The app tracks 5-1-1 (or 4-1-1) for you.'],
+    ['rest','Help her rest, eat lightly and drink','Early labor can last hours. Water, toast or crackers, a warm shower, rest between.'],
+    ['comfort','Use what you practiced','Her comfort preferences from Lamaze are below.'],
+    ['call','Call when you hit the pattern, or sooner if unsure','The timer turns red at 5-1-1. Call right away for any warning sign.'],
+    ['bags','Grab the bags','Phone chargers, IDs and insurance cards, her pillow, the birth preferences printout.'],
+    ['car','Get the car ready','A towel on her seat, car seat base in, gas in the tank.'],
+    ['leave','Leave when they tell you to','Drive calmly. The hospital entrance is saved below.']
+  ]
+};
+function lamazeTips(){
+  const notes = state.meta.classNotes.filter(n => n.template === 'lamaze').sort((a, b) => b.date.localeCompare(a.date));
+  const pick = k => notes.map(n => (n.sections[k] || '').trim()).filter(Boolean);
+  const comfort = pick('comfort').slice(0, 2), prefs = pick('prefs').slice(0, 2), breathing = pick('breathing').slice(0, 2), partner = pick('partner').slice(0, 2);
+  const pain = H().prefs?.pain;
+  if(!comfort.length && !prefs.length && !breathing.length && !partner.length && !pain) return '';
+  const row = (t, arr) => arr.length ? `<p class="small mt"><b>${t}:</b> ${arr.map(esc).join(' · ')}</p>` : '';
+  return `<div class="card mt"><h3>What helps ${esc(S().name || 'Christina')}</h3>
+    ${pain ? `<p class="small mt"><b>Pain relief plan:</b> ${esc(pain)}</p>` : ''}
+    ${row('Her preferences', prefs)}${row('Comfort and positions', comfort)}${row('Breathing', breathing)}${row('Your role', partner)}
+    <p class="small muted mt">From your Lamaze notes and birth preferences.</p></div>`;
+}
+function emergencyBox(){
+  return `<div class="card mt" style="border-color:var(--avoid)"><h3 style="color:var(--avoid)">Call 911 right away if</h3>
+    <ul class="rep-list">
+      <li><b>She feels something in the vagina, or you see the cord.</b> Have her get on hands and knees with her hips higher than her chest while you call.</li>
+      <li><b>Heavy bleeding:</b> soaking a pad in an hour, or gushing bright red blood.</li>
+      <li><b>She faints, has a seizure, chest pain or trouble breathing.</b></li>
+      <li><b>The baby is coming before you can get there.</b> Pull over safely; the 911 dispatcher will talk you through it.</li>
+    </ul>
+    <p class="small mt"><b>Call labor and delivery now</b> for green, brown or bad-smelling fluid, a fever, a bad headache or vision changes, constant severe pain, or if the baby is moving less.</p>
+    <a class="btn danger" href="tel:911" style="width:100%;text-decoration:none;display:block;margin-top:8px">Call 911</a></div>`;
+}
+function familyText(){
+  const l = LB();
+  return `${l && l.kind === 'water' ? 'Christina’s water broke' : 'Christina is in labor'}${l ? ` (${fmtClock(l.start)})` : ''}! We’re ${l && l.leftAt ? 'heading to' : 'getting ready to go to'} ${H().info.hospital || 'the hospital'}. We’ll update you when we can. Please text instead of calling. ❤️`;
+}
+function goTimeCard(){
+  if(!laborWindow()) return '';
+  const l = LB();
+  if(!l){
+    const {items, pr} = goReadiness(), ready = items.filter(i => i[0]).length;
+    return `<div class="card mt" style="border:2px solid var(--violet)"><div class="top"><h3>Go time</h3><span class="small muted">${ready} of ${items.length} ready</span></div>
+      <p class="small mt">When it happens, tap one. The plan opens here and on ${who() === 'Christina' ? 'Viet’s' : 'Christina’s'} phone.</p>
+      <div class="feed-btns"><button class="btn" data-laborstart="water" type="button">💧 Her water broke</button><button class="btn ghost" data-laborstart="contractions" type="button">⏱️ Contractions started</button></div>
+      <ul class="list mt compact">${items.map(([ok, t, where]) => `<li><span class="when">${ok ? '✅' : '⬜'}</span><span class="what">${esc(t)}${ok ? '' : `<span>${esc(where)}</span>`}</span></li>`).join('')}
+        <li><span class="when">🧳</span><span class="what">Hospital checklist<span>${pr.done} of ${pr.total} done</span></span><button class="linkish" data-hosp="list">Open</button></li></ul>
+      ${!H().info.gbs ? `<p class="small muted mt">Her Group B strep result (tested at 36–37 weeks) changes how soon they want her in after the water breaks:</p>
+        <div class="chips mt">${[['neg','Negative'],['pos','Positive'],['unknown','Don’t know yet']].map(([k, t]) => `<button class="chip" data-gbs="${k}">${t}</button>`).join('')}</div>` : ''}
+    </div>`;
+  }
+  const steps = LABOR_STEPS[l.kind] || LABOR_STEPS.water, done = l.done || {};
+  const warn = l.kind === 'water' ? fluidWarn(l) : [];
+  const ct = ctActive() ? ctStats(ctSession()) : null;
+  const box = (id, title, sub) => `<button class="hcheck ${done[id] ? 'on' : ''}" data-lbstep="${id}" aria-pressed="${!!done[id]}"><span class="box" aria-hidden="true">${done[id] ? '✓' : ''}</span><span><b>${esc(title)}</b><small>${esc(sub)}${done[id] && typeof done[id] === 'number' ? ` · done ${fmtClock(done[id])}` : ''}</small></span></button>`;
+  return `<div class="card mt" style="border:2px solid var(--violet)">
+      <div class="top"><h3>${l.kind === 'water' ? '💧 Water broke' : '⏱️ Labor started'}</h3><span class="feed-side">${fmtClock(l.start)}</span></div>
+      <div class="feed-live mt" id="labor-live">${fmtDur(Date.now() - l.start)}</div>
+      <p class="small muted">since ${l.kind === 'water' ? 'her water broke' : 'contractions started'}${l.by ? ` · started by ${esc(l.by)}` : ''}${H().info.gbs ? ` · GBS ${H().info.gbs === 'pos' ? 'positive (they’ll likely want her in soon for antibiotics)' : H().info.gbs === 'neg' ? 'negative' : 'unknown'}` : ''}</p>
+      ${warn.map(w => `<div class="urgent mt" role="alert"><p><strong>${esc(w)}</strong></p></div>`).join('')}
+      <div class="mt">${callBtn()}</div>
+      ${l.calledAt ? `<p class="small mt">Called at ${fmtClock(l.calledAt)}.</p>` : ''}
+      <label class="note-sec"><span class="sec-label">What labor and delivery told you</span><textarea data-lbnote="1" placeholder="e.g. Come in by 9 AM, or sooner if contractions are 5 minutes apart">${esc(l.note || '')}</textarea></label>
+      ${l.kind === 'water' ? `<div class="mt">${Object.entries(FLUID).map(([k, opts]) => `<p class="small muted mt">${k === 'color' ? 'Color' : k === 'odor' ? 'Smell' : 'Amount'}</p><div class="chips mt">${opts.map(([v, t]) => `<button class="chip" data-fluid="${k}" data-val="${v}" aria-pressed="${l[k] === v}">${t}</button>`).join('')}</div>`).join('')}</div>` : ''}
+      <div class="mt">${steps.map(([id, t, sub]) => box(id, t, sub)).join('')}</div>
+      <div class="feed-btns"><button class="btn ghost" data-goto="body" data-focus="contractions" type="button">⏱️ Contraction timer${ct && ct.avgInt ? ` · ${fmtMin(ct.avgInt)} apart` : ''}</button>
+        <button class="btn ghost" data-lbleft="1" type="button">${l.leftAt ? `🚗 Left ${fmtClock(l.leftAt)}` : '🚗 We’re leaving'}</button></div>
+      ${H().info.hospital ? `<p class="small mt">🏥 ${esc(H().info.hospital)}</p>` : ''}
+      <div class="row mt"><button class="btn ghost" data-lbcopy="1" type="button">Copy text for family</button><button class="btn ghost" data-hosp="prefs" type="button">Birth preferences</button></div>
+      <div class="feed-btns"><button class="btn" data-lbborn="1" type="button">👶 Xander is here!</button><button class="btn ghost" data-lbend="1" type="button">False alarm</button></div>
+    </div>
+    ${emergencyBox()}${lamazeTips()}`;
 }
 
 /* ==================================================================
@@ -2770,6 +2895,23 @@ $('#app').addEventListener('click', async e => {
   if(ds.looktext){ look.text = ds.looktext; saveLook(); render(); return; }
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
+  if(ds.laborstart){
+    state.meta.labor = {kind:ds.laborstart, start:Date.now(), by:who(), done:{time:Date.now()}};
+    touchMeta(); render(); window.scrollTo(0,0); if(navigator.vibrate) navigator.vibrate([40,60,40]); return;
+  }
+  if(ds.gbs){ H().info.gbs = ds.gbs; touchMeta(); render(); return; }
+  if(ds.lbstep){ const l = LB(); if(!l) return; l.done ||= {}; if(l.done[ds.lbstep]) delete l.done[ds.lbstep]; else l.done[ds.lbstep] = Date.now(); touchMeta(); render(); return; }
+  if(ds.fluid){ const l = LB(); if(!l) return; l[ds.fluid] = l[ds.fluid] === ds.val ? undefined : ds.val; if(l[ds.fluid] === undefined) delete l[ds.fluid];
+    l.done ||= {}; if(l.color) l.done.fluid = l.done.fluid || Date.now(); touchMeta(); render(); const w = fluidWarn(l); if(w.length) toast(w[0]); return; }
+  if(ds.lbleft){ const l = LB(); if(!l) return; l.leftAt = l.leftAt ? undefined : Date.now(); if(!l.leftAt) delete l.leftAt; l.done ||= {}; if(l.leftAt) l.done.leave = l.leftAt; touchMeta(); render(); return; }
+  if(ds.lbcopy){ toast(await copyText(familyText()) ? 'Copied. Paste it into your family text.' : 'Couldn’t copy on this device'); return; }
+  if(ds.lbborn){
+    if(!confirm('Mark Xander as born today? This turns on feeding and diaper tracking.')) return;
+    const l = LB(); state.meta.laborLog = {...(l || {}), bornAt: Date.now()}; state.meta.labor = null;
+    H().info.birthDate = todayKey(); H().info.birthTime = `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
+    touchMeta(); render(); window.scrollTo(0,0); toast('Congratulations! Add his birth weight in Log → Baby → Growth when you have it.'); return;
+  }
+  if(ds.lbend){ if(confirm('End go-time mode? (False alarm)')){ state.meta.laborLog = {...(LB() || {}), endedAt: Date.now(), falseAlarm: true}; state.meta.labor = null; touchMeta(); render(); } return; }
   if(ds.setwho){ lsSet(LS_WHO, ds.setwho); render(); toast(`This phone is ${ds.setwho}’s`); return; }
   if(ds.feedlog){ tab = 'log'; logMode = 'baby'; viewKey = null; render(); window.scrollTo(0,0); return; }
   if(ds.rephrs){ reportHours = Number(ds.rephrs); render(); return; }
@@ -3045,6 +3187,11 @@ $('#app').addEventListener('click', e => {
   if(e.target.id === 'dn-pick' && typeof e.target.showPicker === 'function'){ try{ e.target.showPicker(); }catch(err){} }
 });
 
+$('#app').addEventListener('click', e => {
+  const a = e.target.closest('a[data-lbcall]'); if(!a) return;
+  const l = LB(); if(l){ l.calledAt = Date.now(); l.done ||= {}; l.done.call = l.done.call || Date.now(); touchMeta(); setTimeout(safeRender, 500); }
+});
+
 $('#app').addEventListener('keydown', e => {
   if(e.key !== 'Enter') return;
   if(e.target.dataset.hcaddIn){ document.querySelector(`[data-hcadd="${e.target.dataset.hcaddIn}"]`)?.click(); return; }
@@ -3084,6 +3231,7 @@ $('#app').addEventListener('change', async e => {
     }catch(err){ toast('Couldn’t use that photo. Try another.'); }
     return;
   }
+  if(ds.lbnote){ const l = LB(); if(l){ l.note = el.value; touchMeta(); } return; }
   if(el.id === 'feedrem'){ lsSet(LS_FEEDREM, el.value); lsSet('for-two-feednotified', ''); render(); toast(el.value === '0' ? 'Feed reminder off' : `This phone will remind you after ${el.value} hours`); return; }
   if(el.id === 'dn-pick'){ const v = el.value; viewKey = v && v < todayKey() ? v : null; editingLogId = null; el.blur(); render(); return; }
   if(ds.f){
@@ -3152,6 +3300,7 @@ setInterval(() => {
 setInterval(() => {
   const ks = state.meta.kickSession, el = document.getElementById('kick-elapsed');
   if(ks && el) el.textContent = fmtDur(Date.now() - ks.start);
+  const ll = document.getElementById('labor-live'); if(ll && LB()) ll.textContent = fmtDur(Date.now() - LB().start);
   const pl = document.getElementById('pump-live'), psess = state.meta.pumpSession;
   if(pl && psess){ pl.textContent = fmtDur(Date.now() - psess.start); }
   const fl = document.getElementById('feed-live'), fsess = state.meta.feedSession;
@@ -3167,7 +3316,7 @@ let syncTick = 0;
 setInterval(() => {
   syncTick++;
   if(document.hidden || pushing) return;
-  if(ctActive() || state.meta.feedSession || state.meta.pumpSession || syncTick % 4 === 0) pull();
+  if(ctActive() || state.meta.labor || state.meta.feedSession || state.meta.pumpSession || syncTick % 4 === 0) pull();
 }, 15000);
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
