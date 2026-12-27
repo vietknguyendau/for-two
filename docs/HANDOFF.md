@@ -3,8 +3,8 @@
 _Last updated: 2026-12-27 by Claude. Update this before stopping work._
 
 ## Current state
-- **Branch:** `p0-readiness` → merged to `main` when gates pass (see Deployment status).
-- **Current task:** P0 readiness (sync audit, offline, backups, labor logistics, birth transition, tests, docs).
+- **Branch:** `p1-family` (P0 merged to `main` on 2026-12-27 as 2aa27f0).
+- **Current task:** P1 family coordination.
 - **Production:** https://for-two-kappa.vercel.app (Vercel project `for-two`, auto-deploys from `main`).
 
 ## Completed in P0
@@ -17,9 +17,16 @@ _Last updated: 2026-12-27 by Claude. Update this before stopping work._
 - Birth transition form: date, time, weight, length, place, delivery type (optional), first family photo, birth story; edit later via "Birth details"; undo; labor history kept in `meta.laborLog`.
 - Tests: `npm run gate` (syntax/secret check + 13 server tests), `npm run test:e2e` (15 browser checks with two phones against the real API code).
 
+## Completed in P1 (so far)
+- Dad Mode / Mom Mode: Today orders cards by which parent uses the phone (`for-two-who`).
+- Help requests: Christina taps Water / Snack / Take the baby / etc.; Viet sees "Christina needs…" first with On it / Done; notification + vibration on the receiving phone after sync; faster sync while requests are open.
+- Caregiver handoff: who's on and since when, last feed / diaper / sleep, meds in last 24h, handoff note, one-tap hand off; history in `meta.handoffs`.
+- Household: shared recurring tasks with defaults (water bottle, meals, bottles, pump parts, dishes, laundry, dog feeding separately, dog potty, groceries, pharmacy), owner, completion history, no scores; compact list on Viet's Today, full list in More.
+- Visitors (More): add visits, status, pause all visits, English and Vietnamese messages (Vietnamese needs a family read-through).
+
 ## Test results (2026-12-27)
 - `npm run gate`: check passed; 13/13 tests pass.
-- `npm run test:e2e`: 15/15 pass (Chromium via Playwright, 390×900).
+- `npm run test:e2e`: 20/20 pass (Chromium via Playwright, 390×900), including P1 request, handoff, household and visitor flows.
 
 ## Known issues / risks
 - **Cloud sync is OFF in production**: `APP_PIN` is not set in Vercel. Needs Viet to choose a PIN (≥ 6 chars), add it, redeploy. Blocked on the family, by design.
@@ -43,4 +50,5 @@ _Last updated: 2026-12-27 by Claude. Update this before stopping work._
 
 ## Exact next steps
 1. Once `APP_PIN` is set: open the app on both phones, enter PIN, confirm the pill says Synced on both, log a test entry, confirm it appears on the other phone, delete it.
-2. Start P1 (see ROADMAP.md): Dad/Mom dashboard modes, caregiver handoff card, household tasks, dog section, visitor center.
+2. Remaining P1: postpartum recovery center with Christina-controlled sharing, Layla & Ragnar section (schedules, vet, newborn introduction checklist), one-handed night mode and metric units for newborn logging.
+3. Then P2 (ROADMAP.md).

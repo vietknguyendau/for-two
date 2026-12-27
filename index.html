@@ -590,14 +590,14 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function freshMeta(){
   return {
     settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:'', ldPhone:'', callRule:5},
-    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, famSent:{}, updatedAt:0
+    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, famSent:{}, requests:[], caregiver:null, visitors:[], updatedAt:0
   };
 }
 function normalizeMeta(m){
   const f = freshMeta();
   m = m && typeof m === 'object' ? m : {};
   return Object.assign(f, m, {settings:Object.assign(f.settings, m.settings || {})},
-    ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes','contractions','babyGrowth'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})),
+    ...['tasks','favorites','weights','appts','questions','kicks','msCustom','classNotes','contractions','babyGrowth','requests','visitors'].map(k => ({[k]: Array.isArray(m[k]) ? m[k] : f[k]})),
     {grow: (() => {
       const g = m.grow && typeof m.grow === 'object' ? m.grow : {};
       return {done: g.done && typeof g.done === 'object' ? g.done : {}, custom: Array.isArray(g.custom) ? g.custom : []};
@@ -691,6 +691,14 @@ function takeSnapshot(force){
 function snapshots(){
   try{ return Object.keys(localStorage).filter(k => k.startsWith('for-two-snap-')).sort().reverse().map(k => { const v = JSON.parse(localStorage.getItem(k)); return {k, at: v.at, state: v.state}; }); }catch(e){ return []; }
 }
+function notifyRequests(){
+  try{
+    const seen = new Set(JSON.parse(lsGet('for-two-reqseen') || '[]'));
+    const fresh = (state.meta.requests || []).filter(r => !r.doneAt && r.from !== who() && !seen.has(r.id));
+    fresh.forEach(r => { notify(`🔔 ${r.from} needs: ${(HELP.find(h => h[0] === r.kind) || [, 'help'])[1]}`, 'Open For Two to answer.', 'req-' + r.id); seen.add(r.id); });
+    if(fresh.length){ lsSet('for-two-reqseen', JSON.stringify([...seen].slice(-100))); if(navigator.vibrate) navigator.vibrate([60, 80, 60]); }
+  }catch(e){}
+}
 function saveBase(){ lsSet(LS_BASE, JSON.stringify(base)); }
 function touchMeta(){ state.meta.updatedAt = Date.now(); pending.meta = true; persist(); schedulePush(); updateSyncPill(); }
 function touchDay(k = todayKey()){
@@ -742,6 +750,7 @@ async function pull(){
     sync.mode = 'synced'; sync.last = Date.now();
     if(JSON.stringify(state) !== before) safeRender();
     if(photoQueue().length) uploadPhotos();
+    notifyRequests();
     if(pending.meta || pending.days.length) push();
   }catch(e){ sync.mode = 'offline'; safeRender(); }
   finally{ pulling = false; updateSyncPill(); }
@@ -1100,7 +1109,7 @@ function viewToday(){
     ${past ? '' : goTimeCard()}
     ${past ? '' : '<div id="loop-slot"></div>'}
     ${!past && ctActive() ? `<div class="next"><span aria-hidden="true">⏱️</span><span style="flex:1"><strong>Timing contractions.</strong> ${(() => { const st = ctStats(ctSession()); return st.avgInt ? `About ${fmtMin(st.avgInt)} apart.` : ''; })()}</span><button class="linkish" data-goto="body" data-focus="contractions">Open</button></div>` : ''}
-    ${apptHTML}${past ? '' : (state.meta.feedSession ? feedCard() + reportCard() : reportCard() + feedCard()) + insCard() + growCard() + hospCard() + todoHTML()}${calHTML}`;
+    ${apptHTML}${past ? '' : modeCards()}${calHTML}`;
 }
 
 /* ==================================================================
@@ -2028,6 +2037,105 @@ function goTimeCard(){
     ${emergencyBox()}${lamazeTips()}`;
 }
 
+
+/* ==================================================================
+   P1: help requests, caregiver handoff, household, visitors
+================================================================== */
+const otherParent = () => who() === 'Christina' ? 'Viet' : 'Christina';
+
+/* ---------- Help requests: Christina asks, Viet sees it first ---------- */
+const HELP = [['water','💧 Water'],['snack','🍎 Snack or meal'],['baby','👶 Take the baby'],['diaper','🧷 Change a diaper'],['burp','🫧 Burp him'],['pump','🥛 Wash pump parts'],['rest','😴 Let me sleep'],['company','💜 Sit with me']];
+function openRequests(){ return (state.meta.requests || []).filter(r => !r.doneAt); }
+function helpCard(){
+  if(!bornKey() && !LB()) return '';
+  const mine = who() || 'Christina', open = openRequests();
+  const forMe = open.filter(r => r.from !== mine), fromMe = open.filter(r => r.from === mine);
+  return `<div class="card mt"><div class="top"><h3>${forMe.length ? `${esc(forMe[0].from)} needs` : `Ask ${esc(otherParent())}`}</h3>${forMe.length ? `<span class="feed-side">${forMe.length}</span>` : ''}</div>
+    ${forMe.map(r => `<div class="ready-row"><span class="ready-ic" aria-hidden="true">🔔</span><span class="ready-txt"><b>${esc((HELP.find(h => h[0] === r.kind) || [, r.text || 'Help'])[1])}</b><small>${fmtClock(r.at)}${r.ackAt ? ` · on it since ${fmtClock(r.ackAt)}` : ''}</small></span>
+      ${r.ackAt ? `<button class="btn" data-reqdone="${r.id}" type="button" style="min-height:40px;padding:8px 14px">Done</button>` : `<button class="btn" data-reqack="${r.id}" type="button" style="min-height:40px;padding:8px 14px">On it</button>`}</div>`).join('')}
+    ${fromMe.length ? `<p class="small muted mt">Waiting: ${fromMe.map(r => `${esc((HELP.find(h => h[0] === r.kind) || [, 'Help'])[1])}${r.ackAt ? ' (on it)' : ''}`).join(' · ')} <button class="linkish" data-reqcancel="1">Clear</button></p>` : ''}
+    ${who() === 'Christina' ? `<div class="chips mt">${HELP.map(([k, t]) => `<button class="chip" data-reqask="${k}" type="button">${t}</button>`).join('')}</div>`
+      : `<details class="gsec"><summary><span>Ask ${esc(otherParent())} for something</span></summary><div class="gbody"><div class="chips">${HELP.map(([k, t]) => `<button class="chip" data-reqask="${k}" type="button">${t}</button>`).join('')}</div></div></details>`}</div>`;
+}
+
+/* ---------- Caregiver handoff ---------- */
+function handoffCard(){
+  if(!bornKey()) return '';
+  const cg = state.meta.caregiver, now = Date.now();
+  const lastFeed = recentFeeds()[0], ents = babyEntries(now - 24*3600*1000);
+  const lastDiaper = ents.find(e => e.kind === 'care' && isDiaper(e.type)), asleep = sleepState();
+  const lastWake = ents.find(e => e.kind === 'care' && e.type === 'wake');
+  const meds = ents.filter(e => e.kind === 'care' && (e.type === 'med' || e.type === 'gas' || e.type === 'vitd'));
+  const note = cg && cg.note;
+  return `<div class="card mt"><div class="top"><h3>${cg ? `${esc(cg.who)} is on` : 'Who’s on?'}</h3>${cg ? `<span class="small muted">since ${fmtClock(cg.since)}</span>` : ''}</div>
+    <div class="feed-sum">
+      <div><b>${lastFeed ? fmtAgo(now - lastFeed.ts) : '–'}</b><small>last feed${lastFeed ? `<br>${esc(feedTitle(lastFeed).replace('Nursed, ', ''))}` : ''}</small></div>
+      <div><b>${lastDiaper ? fmtAgo(now - lastDiaper.ts) : '–'}</b><small>last diaper${lastDiaper ? `<br>${esc((CARE[lastDiaper.type] || {}).chip || '')}` : ''}</small></div>
+      <div><b>${asleep ? fmtAgo(now - asleep.ts) : lastWake ? fmtAgo(now - lastWake.ts) : '–'}</b><small>${asleep ? 'asleep' : 'awake'}</small></div>
+    </div>
+    ${meds.length ? `<p class="small mt">💊 Last 24h: ${meds.slice(0, 3).map(m => `${esc(careTitle(m))} at ${fmtClock(m.ts)}`).join(' · ')}</p>` : ''}
+    ${note ? `<p class="small mt">📝 <b>${esc(cg.from || '')}:</b> ${esc(note)}</p>` : ''}
+    ${handoffDraft ? `<div class="form mt"><textarea id="ho-note" placeholder="Anything ${esc(otherParent())} should know (optional)"></textarea>
+        <div class="row"><button class="btn ghost" data-hocancel="1" type="button">Cancel</button><button class="btn" data-hogo="1" type="button">Hand off to ${esc(handoffDraft)}</button></div></div>`
+      : `<div class="feed-btns">${cg ? `<button class="btn" data-hostart="${esc(cg.who === 'Viet' ? 'Christina' : 'Viet')}" type="button">Hand off to ${cg.who === 'Viet' ? 'Christina' : 'Viet'}</button>` : `<button class="btn" data-hotake="1" type="button">I’m on</button>`}<button class="btn ghost" data-feedlog="1" type="button">Full log</button></div>`}
+  </div>`;
+}
+let handoffDraft = null;
+
+/* ---------- Household (shared, recurring, no scores) ---------- */
+const HH_DEFAULTS = [
+  ['water','Refill Christina’s water bottle','Viet','daily'],['meals','Meals for the day','Either','daily'],['bottles','Wash bottles','Either','daily'],
+  ['pumpparts','Wash pump parts','Viet','daily'],['dishes','Dishes','Either','daily'],['laundry','Laundry (baby and ours)','Either','daily'],
+  ['dogfeed','Feed Layla and Ragnar (separately)','Viet','daily'],['dogpotty','Dog potty breaks','Viet','daily'],
+  ['groceries','Groceries','Either','weekly'],['pharmacy','Pharmacy pickup','Either','none']
+];
+function hhTasks(){
+  if(!Array.isArray(state.meta.household)) state.meta.household = HH_DEFAULTS.map(([id, title, owner, repeat]) => ({id, title, owner, repeat, done: []}));
+  return state.meta.household;
+}
+function hhDoneNow(t){
+  const last = (t.done || [])[t.done.length - 1]; if(!last) return false;
+  if(t.repeat === 'daily') return keyOf(new Date(last.at)) === todayKey();
+  if(t.repeat === 'weekly') return Date.now() - last.at < 7 * 86400000;
+  return true;
+}
+function householdCard(compact){
+  if(compact && !bornKey() && !LB()) return '';
+  const mine = who() || 'Viet', list = hhTasks();
+  const open = list.filter(t => !hhDoneNow(t) && (t.owner === mine || t.owner === 'Either'));
+  const shown = compact ? open.slice(0, 4) : list;
+  return `<div class="card mt"><div class="top"><h3>Around the house</h3><button class="linkish" data-hhall="1">${compact ? 'All' : ''}</button></div>
+    ${compact && !open.length ? `<p class="small muted mt">Nothing waiting on you right now.</p>` : ''}
+    <div class="mt">${shown.map(t => { const d = hhDoneNow(t), last = (t.done || [])[t.done.length - 1];
+      return `<button class="hcheck ${d ? 'on' : ''}" data-hhdone="${t.id}"><span class="box" aria-hidden="true">${d ? '✓' : ''}</span><span><b>${esc(t.title)}</b><small>${t.owner === 'Either' ? 'Either of you' : esc(t.owner)}${t.repeat !== 'none' ? ` · ${t.repeat}` : ''}${d && last ? ` · ${esc(last.by || '')} ${fmtClock(last.at)}` : ''}</small></span></button>`; }).join('')}</div>
+    ${compact ? '' : `<div class="row mt"><input type="text" id="hh-new" placeholder="Add a task" aria-label="New task" style="flex:3"><select id="hh-owner" aria-label="Who"><option>Either</option><option>Viet</option><option>Christina</option></select><button class="btn ghost" data-hhadd="1" type="button">Add</button></div>`}
+  </div>`;
+}
+
+/* ---------- Visitors ---------- */
+const VISIT_EN = 'If you’ve been sick or around anyone who’s sick, please wait a week before visiting. If you’re healthy, we’d still ask you to wear a mask around Xander and wash your hands when you arrive.';
+// Vietnamese wording: have a native speaker in the family read it over before sending.
+const VISIT_VI = 'Nếu bạn đang bị bệnh hoặc vừa tiếp xúc với người bị bệnh, xin vui lòng đợi một tuần rồi hãy đến thăm. Nếu bạn khỏe mạnh, chúng tôi vẫn xin bạn đeo khẩu trang khi ở gần Xander và rửa tay khi đến.';
+function visitorsView(){
+  const vs = [...(state.meta.visitors || [])].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const paused = !!state.meta.visitsPaused;
+  return `<h2 id="visitors">Visitors</h2>
+    <div class="card form">
+      <label class="check-row"><input type="checkbox" data-visitpause="1" ${paused ? 'checked' : ''}> Pause all visits for now</label>
+      ${paused ? `<p class="small" style="color:var(--caution);font-weight:600">Visits are paused. Use the message below to let people know kindly.</p>` : ''}
+      <div class="row"><input type="text" id="v-name" placeholder="Who" aria-label="Visitor"><input type="date" id="v-date" aria-label="Date"><input type="time" id="v-time" aria-label="Time"></div>
+      <div class="row"><select id="v-dur" aria-label="How long"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option></select><button class="btn" data-vadd="1" type="button">Add visit</button></div>
+    </div>
+    ${vs.length ? `<ul class="list mt">${vs.map(v => `<li><span class="what">${esc(v.name)}<span>${v.date ? fmtDate(v.date) : 'No date'}${v.time ? ` · ${fmtTime(v.time)}` : ''} · ${v.dur || 60} min · ${esc(v.status)}</span></span>
+      <select data-vstatus="${v.id}" aria-label="Status">${['requested','approved','rescheduled','visited','declined'].map(st => `<option ${v.status === st ? 'selected' : ''}>${st}</option>`).join('')}</select>
+      <button class="x" data-vdel="${v.id}" aria-label="Remove">×</button></li>`).join('')}</ul>` : ''}
+    <div class="card mt"><h3>Messages for family</h3>
+      ${[['v-en', paused ? 'We’re taking some quiet time as a family and are pausing visits for now. We’ll reach out when we’re ready. Thank you for understanding! 💙' : `We’d love for you to meet Xander! A few asks first: ${VISIT_EN} Please text before coming over. 💙`],
+         ['v-vi', paused ? 'Gia đình chúng tôi đang cần thời gian nghỉ ngơi nên tạm thời chưa nhận khách. Chúng tôi sẽ báo khi sẵn sàng. Cảm ơn mọi người đã thông cảm! 💙' : `Chúng tôi rất mong mọi người được gặp Xander! Xin lưu ý: ${VISIT_VI} Vui lòng nhắn tin trước khi đến. 💙`]]
+        .map(([id, text]) => `<p class="small muted mt">${id === 'v-en' ? 'English' : 'Tiếng Việt (have family check the wording)'}</p><textarea id="${id}">${esc(text)}</textarea><button class="btn ghost mt" data-vcopy="${id}" type="button">${navigator.share ? 'Send…' : 'Copy'}</button>`).join('')}
+    </div>`;
+}
+
 /* ==================================================================
    Contractions (interval = start of one to start of the next)
 ================================================================== */
@@ -2445,6 +2553,15 @@ function saveBirth(){
   if(LB()){ state.meta.laborLog = {...LB(), bornAt: Date.now()}; state.meta.labor = null; }   // pregnancy and labor history are kept
   touchMeta();
 }
+// Dad Mode and Mom Mode: same app, different order on each phone.
+function modeCards(){
+  const live = state.meta.feedSession || state.meta.pumpSession;
+  if(!bornKey()) return helpCard() + insCard() + growCard() + hospCard() + todoHTML();
+  if(who() === 'Christina'){
+    return (live ? feedCard() : '') + helpCard() + (live ? '' : feedCard()) + handoffCard() + reportCard() + insCard() + growCard() + todoHTML();
+  }
+  return helpCard() + (live ? feedCard() : '') + handoffCard() + (live ? '' : feedCard()) + householdCard(true) + insCard() + reportCard() + growCard() + hospCard() + todoHTML();
+}
 function birthCheckCard(){
   const i = H().info;
   if(!i.birthDate || i.born) return '';
@@ -2740,6 +2857,9 @@ function viewMore(){
     </div>
     <h2>Growing up</h2>
     <button class="guide-card" data-grow="now"><span class="gi" aria-hidden="true">🌱</span><span><b>Growing up</b><span>${(() => { const all = growItems(), d = all.filter(it => GS().done[it.id]).length; return `${d} of ${all.length} · milestones and goals from birth to 18`; })()}</span></span></button>
+    <h2 id="household">Household</h2>
+    ${householdCard(false)}
+    ${visitorsView()}
     <h2>Hospital and birth</h2>
     <button class="guide-card" data-hosp="list"><span class="gi" aria-hidden="true">🧳</span><span><b>Hospital and birth</b><span>${(() => { const pr = hospProgress(); return `${pr.done} of ${pr.total} ready · checklist, birth preferences, paperwork, advocacy`; })()}</span></span></button>
     ${viewGuidesList()}
@@ -3066,6 +3186,42 @@ $('#app').addEventListener('click', async e => {
   if(ds.looktext){ look.text = ds.looktext; saveLook(); render(); return; }
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
+  if(ds.reqask){
+    state.meta.requests = [...(state.meta.requests || []).filter(r => !r.doneAt || Date.now() - r.doneAt < 86400000).slice(-40), {id: uid(), kind: ds.reqask, from: who() || 'Christina', at: Date.now()}];
+    touchMeta(); render(); toast(`Sent to ${otherParent()}`); return;
+  }
+  if(ds.reqack){ const r = (state.meta.requests || []).find(x => x.id === ds.reqack); if(r){ r.ackAt = Date.now(); r.ackBy = who(); touchMeta(); render(); } return; }
+  if(ds.reqdone){ const r = (state.meta.requests || []).find(x => x.id === ds.reqdone); if(r){ r.doneAt = Date.now(); touchMeta(); render(); toast('Done 💜'); } return; }
+  if(ds.reqcancel){ (state.meta.requests || []).forEach(r => { if(!r.doneAt && r.from === (who() || 'Christina')) r.doneAt = Date.now(); }); touchMeta(); render(); return; }
+  if(ds.hotake){ state.meta.caregiver = {who: who() || 'Viet', since: Date.now()}; touchMeta(); render(); return; }
+  if(ds.hostart){ handoffDraft = ds.hostart; render(); document.getElementById('ho-note')?.focus(); return; }
+  if(ds.hocancel){ handoffDraft = null; render(); return; }
+  if(ds.hogo){
+    const note = val('ho-note'), from = state.meta.caregiver ? state.meta.caregiver.who : who();
+    state.meta.caregiver = {who: handoffDraft, since: Date.now(), from, note};
+    state.meta.handoffs = [...(state.meta.handoffs || []).slice(-30), {at: Date.now(), from, to: handoffDraft, note}];
+    const to = handoffDraft; handoffDraft = null; touchMeta(); render(); toast(`${to} is on now`); return;
+  }
+  if(ds.hhdone){
+    const t = hhTasks().find(x => x.id === ds.hhdone); if(!t) return;
+    t.done ||= [];
+    if(hhDoneNow(t)) t.done.pop(); else { t.done.push({at: Date.now(), by: who()}); t.done = t.done.slice(-60); }
+    touchMeta(); render(); return;
+  }
+  if(ds.hhadd){ const title = val('hh-new'); if(!title) return; hhTasks().push({id: uid(), title, owner: val('hh-owner') || 'Either', repeat: 'none', done: []}); touchMeta(); render(); return; }
+  if(ds.hhall){ tab = 'more'; hospOpen = false; growOpen = false; openGuide = null; render(); document.getElementById('household')?.scrollIntoView({block:'start'}); return; }
+  if(ds.vadd){
+    const name = val('v-name'); if(!name){ toast('Add who’s visiting'); return; }
+    state.meta.visitors = [...(state.meta.visitors || []), {id: uid(), name, date: val('v-date'), time: val('v-time'), dur: Number(val('v-dur')) || 60, status: 'requested'}];
+    touchMeta(); render(); document.getElementById('visitors')?.scrollIntoView({block:'start'}); return;
+  }
+  if(ds.vdel){ state.meta.visitors = (state.meta.visitors || []).filter(v => v.id !== ds.vdel); touchMeta(); render(); return; }
+  if(ds.vcopy){
+    const text = val(ds.vcopy); let ok = false;
+    if(navigator.share){ try{ await navigator.share({text}); ok = true; }catch(err){ if(err && err.name === 'AbortError') return; } }
+    if(!ok) ok = await copyText(text);
+    toast(ok ? 'Ready to send to family' : 'Couldn’t copy on this device'); return;
+  }
   if(ds.snaprestore){
     const sn = snapshots().find(x => x.k === ds.snaprestore); if(!sn) return;
     if(!confirm(`Restore the copy from ${new Date(sn.at).toLocaleString()}? Anything added since then on this phone will be replaced (today’s copy is saved first).`)) return;
@@ -3478,6 +3634,8 @@ $('#app').addEventListener('change', async e => {
     }catch(err){ toast('Couldn’t use that photo. Try another.'); }
     return;
   }
+  if(ds.vstatus){ const v = (state.meta.visitors || []).find(x => x.id === ds.vstatus); if(v){ v.status = el.value; touchMeta(); render(); } return; }
+  if(ds.visitpause){ state.meta.visitsPaused = el.checked; touchMeta(); render(); document.getElementById('visitors')?.scrollIntoView({block:'start'}); return; }
   if(ds.lbnote){ const l = LB(); if(l){ l.note = el.value; touchMeta(); } return; }
   if(el.id === 'feedrem'){ lsSet(LS_FEEDREM, el.value); lsSet('for-two-feednotified', ''); render(); toast(el.value === '0' ? 'Feed reminder off' : `This phone will remind you after ${el.value} hours`); return; }
   if(el.id === 'dn-pick'){ const v = el.value; viewKey = v && v < todayKey() ? v : null; editingLogId = null; el.blur(); render(); return; }
@@ -3564,7 +3722,7 @@ let syncTick = 0;
 setInterval(() => {
   syncTick++;
   if(document.hidden || pushing) return;
-  if(ctActive() || state.meta.labor || state.meta.feedSession || state.meta.pumpSession || syncTick % 4 === 0) pull();
+  if(ctActive() || state.meta.labor || state.meta.feedSession || state.meta.pumpSession || openRequests().length || syncTick % 4 === 0) pull();
 }, 15000);
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {

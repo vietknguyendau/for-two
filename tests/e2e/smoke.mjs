@@ -44,6 +44,21 @@ try{
   await V.pg.click('[data-feedstart="L"]'); await V.pg.waitForTimeout(1200); await V.pg.click('[data-feedstop]'); await V.pg.waitForTimeout(1500);
   await C.pg.evaluate('pull()'); await C.pg.waitForTimeout(800);
   check('a feed logged on one phone shows on the other', await C.pg.evaluate("recentFeeds().length === 1"));
+  // P1: help request, handoff, household, visitors
+  await C.pg.evaluate('pull()'); await C.pg.waitForTimeout(600); await C.pg.click('nav [data-tab="today"]');
+  await C.pg.evaluate("lsSet(LS_WHO,'Christina')"); await C.pg.click('[data-reqask="water"]'); await C.pg.waitForTimeout(1500);
+  await V.pg.evaluate('pull()'); await V.pg.waitForTimeout(800); await V.pg.click('nav [data-tab="today"]');
+  check('Christina’s request shows on Viet’s phone', (await V.pg.textContent('#app')).includes('Christina needs'));
+  await V.pg.click('[data-reqack]'); await V.pg.click('[data-reqdone]'); await V.pg.waitForTimeout(1500);
+  await C.pg.evaluate('pull()'); await C.pg.waitForTimeout(800);
+  check('request marked done on both phones', await C.pg.evaluate('openRequests().length === 0'));
+  await V.pg.click('[data-hotake]'); await V.pg.click('[data-hostart]'); await V.pg.fill('#ho-note', 'Fed at 2, he likes the swaddle'); await V.pg.click('[data-hogo]'); await V.pg.waitForTimeout(1500);
+  await C.pg.evaluate('pull()'); await C.pg.waitForTimeout(800);
+  check('handoff with note reaches the other phone', await C.pg.evaluate("state.meta.caregiver && state.meta.caregiver.who === 'Christina' && state.meta.caregiver.note.includes('swaddle')"));
+  await V.pg.click('[data-hhdone="water"]');
+  check('household task checks off', await V.pg.evaluate("hhDoneNow(hhTasks().find(t => t.id === 'water'))"));
+  await V.pg.click('nav [data-tab="more"]'); await V.pg.click('nav [data-tab="more"]'); await V.pg.fill('#v-name', 'Grandma'); await V.pg.click('[data-vadd]');
+  check('visitor added', await V.pg.evaluate("state.meta.visitors.some(v => v.name === 'Grandma')"));
   check('a local snapshot exists for today', await V.pg.evaluate("snapshots().length >= 1"));
   await V.pg.evaluate("sync.mode = 'offline'; updateSyncPill()");
   check('offline is shown honestly', /Offline/.test(await V.pg.textContent('#syncpill')));
