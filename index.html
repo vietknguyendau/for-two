@@ -240,6 +240,17 @@ input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-rad
 .ct-row .when b{display:block;color:var(--ink);font-size:.9rem}
 .ct-live{font-variant-numeric:tabular-nums}
 
+/* Go-time readiness rows */
+.ready-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-top:8px;min-height:56px}
+.ready-row .ready-ic{flex:none;width:26px;text-align:center}
+.ready-row .ready-txt{flex:1;min-width:0}
+.ready-row b{display:block;font-weight:600}
+.ready-row small{display:block;color:var(--violet);font-size:.86rem}
+.ready-row.ok small{color:var(--ink-soft)}
+.ready-row .ready-go{flex:none;font-size:1.4rem;color:var(--ink-soft)}
+.flash{animation:flash 1.8s ease}
+@keyframes flash{0%,40%{box-shadow:0 0 0 3px var(--violet);border-radius:12px}100%{box-shadow:0 0 0 0 transparent}}
+
 /* Hero */
 .phase-hero{margin-top:14px}
 .phase-hero .age{font-family:var(--serif);font-size:clamp(2rem,9vw,2.6rem);line-height:1.1}
@@ -1810,12 +1821,12 @@ function fluidWarn(l){
 function goReadiness(){
   const pr = hospProgress(), phone = (S().ldPhone || '').trim(), hosp = H().info.hospital;
   const items = [
-    [!!phone, 'Labor and delivery number saved', 'More → About you'],
-    [!!hosp, 'Hospital and entrance saved', 'Hospital and birth → Preferences'],
-    [!!H().done['c:baby:carseat'], 'Car seat installed', 'Hospital checklist'],
-    [!!H().done['c:ready:bagcar'], 'Bags in the car or by the door', 'Hospital checklist'],
-    [Object.values(H().prefs || {}).some(Boolean), 'Birth preferences filled in', 'Hospital and birth → Preferences'],
-    [!!H().info.gbs, 'Group B strep result known', 'Tap below']
+    [!!phone, 'Labor and delivery number saved', phone || 'Tap to add it', 'ld'],
+    [!!hosp, 'Hospital and entrance saved', hosp || 'Tap to add it', 'hosp'],
+    [!!H().done['c:baby:carseat'], 'Car seat installed', 'Tap to check it off', 'carseat'],
+    [!!H().done['c:ready:bagcar'], 'Bags in the car or by the door', 'Tap to check it off', 'bags'],
+    [Object.values(H().prefs || {}).some(Boolean), 'Birth preferences filled in', 'Tap to fill them in', 'prefs'],
+    [!!H().info.gbs, 'Group B strep result known', H().info.gbs ? ({neg:'Negative', pos:'Positive', unknown:'Not known yet'})[H().info.gbs] : 'Tap to pick', 'gbs']
   ];
   return {items, pr};
 }
@@ -1880,10 +1891,10 @@ function goTimeCard(){
     return `<div class="card mt" style="border:2px solid var(--violet)"><div class="top"><h3>Go time</h3><span class="small muted">${ready} of ${items.length} ready</span></div>
       <p class="small mt">When it happens, tap one. The plan opens here and on ${who() === 'Christina' ? 'Viet’s' : 'Christina’s'} phone.</p>
       <div class="feed-btns"><button class="btn" data-laborstart="water" type="button">💧 Her water broke</button><button class="btn ghost" data-laborstart="contractions" type="button">⏱️ Contractions started</button></div>
-      <ul class="list mt compact">${items.map(([ok, t, where]) => `<li><span class="when">${ok ? '✅' : '⬜'}</span><span class="what">${esc(t)}${ok ? '' : `<span>${esc(where)}</span>`}</span></li>`).join('')}
-        <li><span class="when">🧳</span><span class="what">Hospital checklist<span>${pr.done} of ${pr.total} done</span></span><button class="linkish" data-hosp="list">Open</button></li></ul>
-      ${!H().info.gbs ? `<p class="small muted mt">Her Group B strep result (tested at 36–37 weeks) changes how soon they want her in after the water breaks:</p>
-        <div class="chips mt">${[['neg','Negative'],['pos','Positive'],['unknown','Don’t know yet']].map(([k, t]) => `<button class="chip" data-gbs="${k}">${t}</button>`).join('')}</div>` : ''}
+      <div class="mt">${items.map(([ok, t, sub, key]) => `<button class="ready-row ${ok ? 'ok' : ''}" data-jump="${key}" type="button"><span class="ready-ic" aria-hidden="true">${ok ? '✅' : '⬜'}</span><span class="ready-txt"><b>${esc(t)}</b><small>${esc(sub)}</small></span><span class="ready-go" aria-hidden="true">›</span></button>`).join('')}
+        <button class="ready-row" data-jump="list" type="button"><span class="ready-ic" aria-hidden="true">🧳</span><span class="ready-txt"><b>Hospital checklist</b><small>${pr.done} of ${pr.total} done</small></span><span class="ready-go" aria-hidden="true">›</span></button></div>
+      <div id="gbs-pick"><p class="small muted mt">Her Group B strep result (tested at 36–37 weeks) changes how soon they want her in after the water breaks:</p>
+        <div class="chips mt">${[['neg','Negative'],['pos','Positive'],['unknown','Don’t know yet']].map(([k, t]) => `<button class="chip" data-gbs="${k}" aria-pressed="${H().info.gbs === k}">${t}</button>`).join('')}</div></div>
     </div>`;
   }
   const steps = LABOR_STEPS[l.kind] || LABOR_STEPS.water, done = l.done || {};
@@ -2876,6 +2887,21 @@ $('#app').addEventListener('click', async e => {
   if(ds.looktext){ look.text = ds.looktext; saveLook(); render(); return; }
   if(ds.lookhead){ look.headings = ds.lookhead; saveLook(); render(); return; }
   if(ds.lookreset){ if(ds.lookreset === 'all') look = {...LOOK_DEFAULT}; else look[ds.lookreset] = ''; saveLook(); render(); return; }
+  if(ds.jump){
+    // Take you to where each go-time item is set, scrolled into view and highlighted.
+    const go = (sel) => { const el = document.querySelector(sel); if(!el) return; el.scrollIntoView({block:'center'}); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); if(el.matches('input,textarea,select')) el.focus({preventScroll:true}); };
+    const hosp = (t) => { tab = 'more'; openGuide = null; openNoteId = null; combinedTpl = null; growOpen = false; hospOpen = true; hospTab = t; render(); window.scrollTo(0,0); };
+    switch(ds.jump){
+      case 'ld': tab = 'more'; hospOpen = false; render(); go('[data-setting="ldPhone"]'); break;
+      case 'hosp': hosp('prefs'); go('[data-hinfo="hospital"]'); break;
+      case 'carseat': hosp('list'); go('[data-hdone="c:baby:carseat"]'); break;
+      case 'bags': hosp('list'); go('[data-hdone="c:ready:bagcar"]'); break;
+      case 'prefs': hosp('prefs'); go('[data-hpref="pain"]'); break;
+      case 'gbs': go('#gbs-pick'); break;
+      case 'list': hosp('list'); break;
+    }
+    return;
+  }
   if(ds.borncheck){
     if(ds.borncheck === 'yes') H().info.born = true; else { delete H().info.birthDate; delete H().info.born; }
     touchMeta(); render(); toast(ds.borncheck === 'yes' ? 'Congratulations! Baby tracking is on.' : 'Cleared. Go-time mode is back.'); return;
