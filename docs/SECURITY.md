@@ -19,3 +19,8 @@
 
 ## Per-parent accounts (evaluation)
 Individual accounts (e.g. passkeys or email magic links) would allow revoking one phone, per-person privacy (Christina's recovery notes) and audit trails. Cost: an auth provider or custom session layer, a data migration and more failure modes right before delivery. Recommendation: keep the shared PIN through the newborn period; revisit in P2 with a session-token design (PIN → signed, expiring token; per-device revoke).
+
+## Family tracker (added 2026-12-28)
+- `/track.html#t=<token>` is a read-only page for family. `GET /api/track?t=` returns only `{stage, at, mom, baby}` — no hospital, medical, or log data. Covered by an API test that checks the exact keys.
+- Token: 18 random bytes (base64url), kept in the URL hash so it isn't sent in referrers or server logs; compared in constant time. Page is `noindex` and `no-referrer`.
+- Changing the stage, making a new link, or turning it off requires the app PIN. Turning it off deletes the record; old links show "isn't active". Making a new link invalidates the old one.

@@ -391,6 +391,12 @@ nav button[aria-current="page"]{color:var(--violet)}
 
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 body.night-on{background:#000}
+.trk-row{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:6px}
+.trk-st{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;padding:4px 0;color:var(--muted)}
+.trk-st span{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--line);background:var(--bg);font-size:18px}
+.trk-st small{font-size:10px;line-height:1.15;text-align:center}
+.trk-st.done span{border-color:var(--violet)}.trk-st.done small{color:var(--ink)}
+.trk-st.now span{border-color:var(--caution);box-shadow:0 0 0 4px color-mix(in srgb,var(--caution) 25%,transparent)}.trk-st.now small{color:var(--ink);font-weight:700}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid2 .lbl{margin-top:6px}
 .fund-out{display:grid;grid-template-columns:1fr 1fr;gap:10px}.fund-out div{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px}
 .fund-out b{display:block;font-size:22px}.fund-out span{font-size:12px;color:var(--muted)}
@@ -773,6 +779,7 @@ async function pull(){
     if(JSON.stringify(state) !== before) safeRender();
     if(photoQueue().length) uploadPhotos();
     notifyRequests();
+    trackRefresh();
     if(pending.meta || pending.days.length) push();
   }catch(e){ sync.mode = 'offline'; safeRender(); }
   finally{ pulling = false; updateSyncPill(); }
@@ -1985,8 +1992,8 @@ function familyTexts(){
   return [
     {id:'start', title:'We’re in labor', when:'Right away',
       text: l.kind === 'water'
-        ? `Hi fam! ${name}’s water broke${l.start ? ` at ${fmtClock(l.start)}` : ''} 💜 Things are getting started. I’ll keep you posted here. Please keep updates in this chat and no calls for now 🙏`
-        : `Hi fam! ${name} is in labor 💜 Contractions started${l.start ? ` around ${fmtClock(l.start)}` : ''} and we’re timing them at home for now. I’ll keep you posted here. Please keep updates in this chat and no calls for now 🙏`},
+        ? `Hi fam! ${name}’s water broke${l.start ? ` at ${fmtClock(l.start)}` : ''} 💜 Things are getting started. I’ll keep you posted here. Please keep updates in this chat and no calls for now 🙏${trackUrl() ? ` Follow along live: ${trackUrl()}` : ''}`
+        : `Hi fam! ${name} is in labor 💜 Contractions started${l.start ? ` around ${fmtClock(l.start)}` : ''} and we’re timing them at home for now. I’ll keep you posted here. Please keep updates in this chat and no calls for now 🙏${trackUrl() ? ` Follow along live: ${trackUrl()}` : ''}`},
     {id:'leaving', title:'Heading in', when:'When you leave',
       text:`We’re heading to ${hosp} now. ${name} is doing great. Next update once she’s settled in.`},
     {id:'admitted', title:'Settled in', when:'Once you’re in a room',
@@ -2025,7 +2032,7 @@ function goTimeCard(){
         <button class="ready-row" data-jump="list" type="button"><span class="ready-ic" aria-hidden="true">🧳</span><span class="ready-txt"><b>Hospital checklist</b><small>${pr.done} of ${pr.total} done</small></span><span class="ready-go" aria-hidden="true">›</span></button></div>
       <div id="gbs-pick"><p class="small muted mt">Her Group B strep result (tested at 36–37 weeks) changes how soon they want her in after the water breaks:</p>
         <div class="chips mt">${[['neg','Negative'],['pos','Positive'],['unknown','Don’t know yet']].map(([k, t]) => `<button class="chip" data-gbs="${k}" aria-pressed="${H().info.gbs === k}">${t}</button>`).join('')}</div></div>
-    </div>`;
+    </div>${trackerCard()}`;
   }
   if(l.quiet && !l.showAll){
     return `<div class="card mt" style="border:2px solid var(--violet);text-align:center">
@@ -2057,6 +2064,7 @@ function goTimeCard(){
       <div class="row mt"><button class="btn ghost" data-hosp="prefs" type="button">Birth preferences</button>${l.quiet ? `<button class="btn ghost" data-lbshowall="1" type="button">Back to quiet mode</button>` : ''}</div>
       <div class="feed-btns"><button class="btn" data-lbborn="1" type="button">👶 Xander is here!</button><button class="btn ghost" data-lbend="1" type="button">False alarm</button></div>
     </div>
+    ${trackerCard()}
     ${familyUpdatesHTML(['start','leaving','admitted','quiet'])}
     ${emergencyBox()}${lamazeTips()}`;
 }
@@ -2424,6 +2432,46 @@ function fundCard(){
     <table class="fund-t mt"><tr><th></th>${[0, 3, 5, 7].map(r => `<th>${r}%</th>`).join('')}</tr>
       ${[250, 500].map(m => `<tr><td>$${m}/mo</td>${[0, 3, 5, 7].map(r => `<td>${money(fv(bal, m, r, months))}</td>`).join('')}</tr>`).join('')}</table>
     <p class="muted small mt">A simple estimate: same deposit every month, the same return every year, no fees, taxes or inflation. Real returns change year to year and can be negative. This isn’t financial advice, and no money moves from this app. For 529 tax rules, check the plan’s official site or a tax professional.</p></div>`;
+}
+
+/* ==================================================================
+   Family tracker: a pizza-tracker style link for family. It shows only
+   the stage and when it changed. Parents move it; family just watches.
+   ================================================================== */
+const TRK_STAGES = [['Order placed','📝'],['Labor started','🔥'],['Heading in','🚗'],['Settled in','🏥'],['Pushing','🤫'],['He’s here','💙']];
+const TRK_FROM_TEXT = {start:1, leaving:2, admitted:3, quiet:4, born:5};
+let trk = (() => { try{ return JSON.parse(lsGet('for-two-track') || 'null') || {on:false}; }catch(e){ return {on:false}; } })(), trkAt = 0, trkBusy = false;
+function trackUrl(){ return trk.on && trk.token ? `${location.origin}/track.html#t=${trk.token}` : ''; }
+async function trackApi(body){
+  const r = await fetch('/api/track', {method:'POST', headers:{'content-type':'application/json', 'x-app-pin':pin}, body:JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if(!r.ok) throw new Error(d.error || 'Tracker unavailable');
+  trk = d.on ? {on:true, token:d.token, stage:d.stage, at:d.at} : {on:false}; trkAt = Date.now();
+  lsSet('for-two-track', JSON.stringify(trk)); return trk;
+}
+function trackRefresh(){
+  if(sync.mode !== 'synced' || trkBusy || Date.now() - trkAt < 30000) return;
+  trkAt = Date.now(); const before = JSON.stringify(trk);
+  trackApi({action:'get'}).then(() => { if(JSON.stringify(trk) !== before) safeRender(); }).catch(() => {});
+}
+async function trackSet(stage, quietly){
+  if(!trk.on || sync.mode !== 'synced') return;
+  trkBusy = true;
+  try{ await trackApi({action:'stage', stage}); if(!quietly) toast(`Tracker: ${TRK_STAGES[stage][0]}`); }
+  catch(e){ toast('Couldn’t update the tracker. Check your connection.'); }
+  finally{ trkBusy = false; render(); }
+}
+function trackerCard(){
+  if(sync.mode !== 'synced') return `<div class="card mt"><div class="top"><h3>🍕 Family tracker</h3></div><p class="small muted">Turn on sync (More → Sync) to make a live link family can watch.</p></div>`;
+  if(!trk.on) return `<div class="card mt" id="tracker"><div class="top"><h3>🍕 Family tracker</h3></div>
+    <p class="small">A pizza-tracker style link for the family group chat. You tap the stage here, and their screens update. It only shows the stage and the time, nothing else.</p>
+    <button class="btn mt" data-trknew="1" type="button" style="width:100%">Make the tracker link</button></div>`;
+  const s = trk.stage || 0;
+  return `<div class="card mt" id="tracker"><div class="top"><h3>🍕 Family tracker</h3><span class="small muted">Live · ${TRK_STAGES[s][0]}</span></div>
+    <div class="trk-row">${TRK_STAGES.map(([t, i], n) => `<button class="trk-st ${n < s ? 'done' : n === s ? 'now' : ''}" data-trkset="${n}" type="button" aria-pressed="${n === s}"><span>${n < s ? '✓' : i}</span><small>${t}</small></button>`).join('')}</div>
+    <p class="small muted mt">Updated ${trk.at ? fmtClock(trk.at) : ''}. Sending a family update text moves it forward too.</p>
+    <div class="row mt"><button class="btn" data-trkshare="1" type="button">${navigator.share ? 'Send link…' : 'Copy link'}</button><a class="btn ghost" href="${esc(trackUrl())}" target="_blank" rel="noopener">Preview</a></div>
+    <button class="linkish mt" data-trkoff="1" type="button">Turn off link (it stops working for everyone)</button></div>`;
 }
 
 /* ==================================================================
@@ -2800,7 +2848,7 @@ function announceCard(){
   const b = bornKey(); if(!b || state.meta.announceDone) return '';
   if((parseKey(todayKey()) - parseKey(b)) / 86400000 > 7) return '';
   return familyUpdatesHTML(['born','visits']).replace('<div class="card mt">', '<div class="card mt" style="border:2px solid var(--violet)">')
-    + `<button class="linkish" data-announcedone="1" type="button" style="margin-top:6px">Hide family updates</button>`;
+    + (trk.on ? trackerCard() : '') + `<button class="linkish" data-announcedone="1" type="button" style="margin-top:6px">Hide family updates</button>`;
 }
 
 /* ---------- Birth details: capture when he arrives, correct any time ---------- */
@@ -3629,7 +3677,21 @@ $('#app').addEventListener('click', async e => {
     l.done ||= {}; if(l.color) l.done.fluid = l.done.fluid || Date.now(); touchMeta(); render(); const w = fluidWarn(l); if(w.length) toast(w[0]); return; }
   if(ds.lbleft){ const l = LB(); if(!l) return; l.leftAt = l.leftAt ? undefined : Date.now(); if(!l.leftAt) delete l.leftAt; l.done ||= {}; if(l.leftAt) l.done.leave = l.leftAt; touchMeta(); render(); return; }
   if(ds.famopen){ famOpen = famOpen === ds.famopen ? null : ds.famopen; render(); document.getElementById('fam-text')?.closest('.fam')?.scrollIntoView({block:'center'}); return; }
+  if(ds.trknew){
+    try{ await trackApi({action:'new', mom: momName(), baby: 'Xander'}); render(); document.getElementById('tracker')?.scrollIntoView({block:'center'}); toast('Tracker link ready'); }
+    catch(e){ toast(e.message || 'Couldn’t make the link'); }
+    return;
+  }
+  if(ds.trkset !== undefined && ds.trkset !== ''){ await trackSet(Number(ds.trkset)); return; }
+  if(ds.trkshare){
+    const link = trackUrl(), text = `Follow along with Xander’s big arrival here 🍕💙 ${link} Please keep the link to yourselves.`; let ok = false;
+    if(navigator.share){ try{ await navigator.share({text}); ok = true; }catch(err){ if(err && err.name === 'AbortError') return; } }
+    if(!ok) ok = await copyText(text);
+    toast(ok ? 'Link ready to send' : 'Couldn’t copy on this device'); return;
+  }
+  if(ds.trkoff){ if(!confirm('Turn off the tracker? The link will stop working for everyone.')) return; try{ await trackApi({action:'off'}); render(); toast('Tracker turned off'); }catch(e){ toast('Couldn’t turn it off. Try again.'); } return; }
   if(ds.famsend || ds.famcopy){
+    { const st = TRK_FROM_TEXT[ds.famsend || ds.famcopy]; if(st != null && trk.on && (trk.stage || 0) < st) trackSet(st, true); }
     const id = ds.famsend || ds.famcopy, text = val('fam-text') || (familyTexts().find(t => t.id === id) || {}).text || '';
     let ok = false;
     if(ds.famsend && navigator.share){ try{ await navigator.share({text}); ok = true; }catch(err){ if(err && err.name === 'AbortError') return; } }

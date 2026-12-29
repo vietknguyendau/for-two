@@ -14,7 +14,7 @@ async function phone(who, extra){
   pg.on('pageerror', e => errors.push(String(e))); pg.on('dialog', d => d.accept(d.type() === 'prompt' ? 'DELETE' : undefined));
   await pg.addInitScript(([s, w]) => { if(!localStorage.getItem('for-two-v2')){ localStorage.setItem('for-two-v2', s); localStorage.setItem('for-two-who', w); } }, [seed(who, extra), who]);
   await pg.goto(srv.url); await pg.waitForTimeout(400);
-  return { pg, errors };
+  return { pg, errors, ctx };
 }
 try{
   const V = await phone('Viet', { hospital:{done:{'c:baby:carseat':'x'}, custom:[], prefs:{}, prefNotes:'', info:{hospital:'Southdale'}} });
@@ -88,6 +88,17 @@ try{
   await V.pg.click('[data-book="1"]');
   check('memory book opens', (await V.pg.textContent('#app')).includes('He hated it')); await V.pg.click('[data-book="0"]');
   check('birth text asks family to keep it private', await V.pg.evaluate("familyTexts().find(t => t.id === 'born').text.includes('hold off on posting') && familyTexts().find(t => t.id === 'born').text.includes('no calls or texts')"));
+  // Family tracker
+  await V.pg.evaluate("trackApi({action:'new', mom: momName(), baby:'Xander'}).then(() => trackSet(3, true))"); await V.pg.waitForTimeout(800);
+  const link = await V.pg.evaluate('trackUrl()');
+  const fam = await V.ctx.newPage(); await fam.goto(link); await fam.waitForTimeout(800);
+  const famText = await fam.textContent('body');
+  check('family tracker link shows the stage', famText.includes('Xander Tracker') && famText.includes('Settled in and baking'));
+  check('tracker page shows nothing private', !famText.includes('private note') && !famText.includes('Hep B'));
+  await V.pg.evaluate('trackSet(5, true)'); await fam.reload(); await fam.waitForTimeout(800);
+  check('tracker shows he’s here', (await fam.textContent('body')).includes('Xander is here'));
+  await V.pg.evaluate("trackApi({action:'off'})"); await V.pg.waitForTimeout(300); await fam.reload(); await fam.waitForTimeout(800);
+  check('turned-off link stops working', (await fam.textContent('body')).includes('isn’t active'));
   check('a local snapshot exists for today', await V.pg.evaluate("snapshots().length >= 1"));
   await V.pg.evaluate("sync.mode = 'offline'; updateSyncPill()");
   check('offline is shown honestly', /Offline/.test(await V.pg.textContent('#syncpill')));

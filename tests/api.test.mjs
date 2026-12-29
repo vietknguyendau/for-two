@@ -49,3 +49,19 @@ test('photo route shares the wrong-PIN lockout', async () => {
   for(let i = 0; i < 20; i++) await call(photo, { method: 'GET', pin: 'bad', ip: '8.8.8.8', query: { id: 'p-abc1' } });
   assert.equal((await call(photo, { method: 'GET', pin: PIN, ip: '8.8.8.8', query: { id: 'p-abc1' } })).status, 429);
 });
+
+const { default: track } = await import('../api/track.js');
+test('family tracker: PIN to change, token to view, shows only stage and names', async () => {
+  assert.equal((await call(track, { method: 'POST', pin: '', body: { action: 'new' }, ip: '6.6.6.1' })).status, 401);
+  const made = await call(track, { method: 'POST', pin: PIN, body: { action: 'new', mom: 'Christina', baby: 'Xander' }, ip: '6.6.6.2' });
+  assert.equal(made.status, 200); const t = made.body.token; assert.ok(t.length >= 20);
+  assert.equal((await call(track, { query: { t: 'x'.repeat(24) } })).status, 404);
+  assert.equal((await call(track, { query: {} })).status, 404);
+  assert.equal((await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 9 }, ip: '6.6.6.2' })).status, 400);
+  await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 3 }, ip: '6.6.6.2' });
+  const seen = await call(track, { query: { t } });
+  assert.equal(seen.status, 200); assert.deepEqual(Object.keys(seen.body).sort(), ['at', 'baby', 'mom', 'stage']); assert.equal(seen.body.stage, 3);
+  assert.equal((await call(track, { method: 'POST', pin: '', body: { action: 'stage', stage: 5 }, ip: '6.6.6.3' })).status, 401);
+  await call(track, { method: 'POST', pin: PIN, body: { action: 'off' }, ip: '6.6.6.2' });
+  assert.equal((await call(track, { query: { t } })).status, 404);
+});
