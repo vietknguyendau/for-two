@@ -60,8 +60,16 @@ test('family tracker: PIN to change, token to view, shows only stage and names',
   assert.equal((await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 9 }, ip: '6.6.6.2' })).status, 400);
   await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 3 }, ip: '6.6.6.2' });
   const seen = await call(track, { query: { t } });
-  assert.equal(seen.status, 200); assert.deepEqual(Object.keys(seen.body).sort(), ['at', 'baby', 'mom', 'stage']); assert.equal(seen.body.stage, 3);
+  assert.equal(seen.status, 200); assert.deepEqual(Object.keys(seen.body).sort(), ['album', 'at', 'baby', 'mom', 'stage', 'updates']); assert.equal(seen.body.stage, 3);
   assert.equal((await call(track, { method: 'POST', pin: '', body: { action: 'stage', stage: 5 }, ip: '6.6.6.3' })).status, 401);
+  const posted = await call(track, { method: 'POST', pin: PIN, body: { action: 'post', text: 'All good <b>here</b>', photo: 'data:image/jpeg;base64,AAAA' }, ip: '6.6.6.2' });
+  const up = posted.body.updates[0]; assert.equal(up.text, 'All good bhere/b'); assert.equal(up.photo, true);
+  assert.equal((await call(track, { query: { t, ph: up.id } })).body.data, 'data:image/jpeg;base64,AAAA');
+  assert.equal((await call(track, { query: { t: 'y'.repeat(24), ph: up.id } })).status, 404);
+  assert.equal((await call(track, { method: 'POST', pin: PIN, body: { action: 'album', url: 'javascript:alert(1)' }, ip: '6.6.6.2' })).status, 400);
+  assert.equal((await call(track, { method: 'POST', pin: PIN, body: { action: 'album', url: 'https://photos.app.goo.gl/abc' }, ip: '6.6.6.2' })).body.album, 'https://photos.app.goo.gl/abc');
+  assert.equal((await call(track, { method: 'POST', pin: '', body: { action: 'post', text: 'hi' }, ip: '6.6.6.4' })).status, 401);
   await call(track, { method: 'POST', pin: PIN, body: { action: 'off' }, ip: '6.6.6.2' });
+  assert.equal((await call(track, { query: { t, ph: up.id } })).status, 404);
   assert.equal((await call(track, { query: { t } })).status, 404);
 });

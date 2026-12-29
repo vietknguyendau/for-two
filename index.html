@@ -122,7 +122,7 @@ p{margin:0}
 .form{display:grid;gap:10px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .row>*{flex:1;min-width:0}
-input[type=text],input[type=number],input[type=date],input[type=time],input[type=password],input[type=tel],input:not([type]),select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+input[type=text],input[type=number],input[type=date],input[type=time],input[type=password],input[type=tel],input[type=url],input:not([type]),select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
 textarea{min-height:84px;resize:vertical}
 label.field{display:grid;gap:4px;font-size:.875rem;color:var(--ink-soft)}
 label.check-row{display:flex;gap:10px;align-items:center;font-size:.95rem}
@@ -2440,13 +2440,14 @@ function fundCard(){
    ================================================================== */
 const TRK_STAGES = [['Order placed','📝'],['Labor started','🔥'],['Heading in','🚗'],['Settled in','🏥'],['Pushing','🤫'],['He’s here','💙']];
 const TRK_FROM_TEXT = {start:1, leaving:2, admitted:3, quiet:4, born:5};
+let trkPhoto = null, trkDraft = '';
 let trk = (() => { try{ return JSON.parse(lsGet('for-two-track') || 'null') || {on:false}; }catch(e){ return {on:false}; } })(), trkAt = 0, trkBusy = false;
 function trackUrl(){ return trk.on && trk.token ? `${location.origin}/track.html#t=${trk.token}` : ''; }
 async function trackApi(body){
   const r = await fetch('/api/track', {method:'POST', headers:{'content-type':'application/json', 'x-app-pin':pin}, body:JSON.stringify(body)});
   const d = await r.json().catch(() => ({}));
   if(!r.ok) throw new Error(d.error || 'Tracker unavailable');
-  trk = d.on ? {on:true, token:d.token, stage:d.stage, at:d.at} : {on:false}; trkAt = Date.now();
+  trk = d.on ? {on:true, token:d.token, stage:d.stage, at:d.at, updates:d.updates || [], album:d.album || ''} : {on:false}; trkAt = Date.now();
   lsSet('for-two-track', JSON.stringify(trk)); return trk;
 }
 function trackRefresh(){
@@ -2470,6 +2471,13 @@ function trackerCard(){
   return `<div class="card mt" id="tracker"><div class="top"><h3>🍕 Family tracker</h3><span class="small muted">Live · ${TRK_STAGES[s][0]}</span></div>
     <div class="trk-row">${TRK_STAGES.map(([t, i], n) => `<button class="trk-st ${n < s ? 'done' : n === s ? 'now' : ''}" data-trkset="${n}" type="button" aria-pressed="${n === s}"><span>${n < s ? '✓' : i}</span><small>${t}</small></button>`).join('')}</div>
     <p class="small muted mt">Updated ${trk.at ? fmtClock(trk.at) : ''}. Sending a family update text moves it forward too.</p>
+    <div class="lbl mt">Post an update for family</div>
+    <textarea id="trk-text" rows="2" maxlength="400" placeholder="e.g. 6 cm and doing great 💪">${esc(trkDraft)}</textarea>
+    <div class="row mt"><label class="btn ghost" style="cursor:pointer;flex:1">${trkPhoto ? '✓ Photo added' : '📷 Add photo'}<input type="file" accept="image/*" data-trkphoto="1" hidden></label>${trkPhoto ? `<button class="btn ghost" data-trkphotox="1" type="button">Remove photo</button>` : ''}<button class="btn" data-trkpost="1" type="button" style="flex:1">Post</button></div>
+    ${(trk.updates || []).length ? `<ul class="list mt">${trk.updates.slice().reverse().slice(0, 6).map(u => `<li><span class="what">${u.text ? esc(u.text) : 'Photo'}<span>${fmtClock(u.at)}${u.photo ? ' · 📷 photo' : ''}</span></span><button class="x" data-trkdel="${esc(u.id)}" aria-label="Delete update">×</button></li>`).join('')}</ul>` : ''}
+    <div class="lbl mt">Photo album link (optional)</div>
+    <div class="row"><input id="trk-album" type="url" inputmode="url" placeholder="Paste a Google Photos shared album link" value="${esc(trk.album || '')}"><button class="btn ghost" data-trkalbum="1" type="button">Save</button></div>
+    <p class="small muted">Anyone with the tracker link can see posts, photos and the album, so share it only in the family chat.</p>
     <div class="row mt"><button class="btn" data-trkshare="1" type="button">${navigator.share ? 'Send link…' : 'Copy link'}</button><a class="btn ghost" href="${esc(trackUrl())}" target="_blank" rel="noopener">Preview</a></div>
     <button class="linkish mt" data-trkoff="1" type="button">Turn off link (it stops working for everyone)</button></div>`;
 }
@@ -2848,7 +2856,7 @@ function announceCard(){
   const b = bornKey(); if(!b || state.meta.announceDone) return '';
   if((parseKey(todayKey()) - parseKey(b)) / 86400000 > 7) return '';
   return familyUpdatesHTML(['born','visits']).replace('<div class="card mt">', '<div class="card mt" style="border:2px solid var(--violet)">')
-    + (trk.on ? trackerCard() : '') + `<button class="linkish" data-announcedone="1" type="button" style="margin-top:6px">Hide family updates</button>`;
+    + `<button class="linkish" data-announcedone="1" type="button" style="margin-top:6px">Hide family updates</button>`;
 }
 
 /* ---------- Birth details: capture when he arrives, correct any time ---------- */
@@ -2896,9 +2904,9 @@ function modeCards(){
   const live = state.meta.feedSession || state.meta.pumpSession;
   if(!bornKey()) return helpCard() + insCard() + leaveCard() + growCard() + hospCard() + todoHTML();
   if(who() === 'Christina'){
-    return (live ? feedCard() : '') + helpCard() + (live ? '' : feedCard()) + nightButton() + recoveryCard(false) + handoffCard() + reportCard() + insCard() + leaveCard() + growCard() + todoHTML();
+    return (live ? feedCard() : '') + helpCard() + (trk.on ? trackerCard() : '') + (live ? '' : feedCard()) + nightButton() + recoveryCard(false) + handoffCard() + reportCard() + insCard() + leaveCard() + growCard() + todoHTML();
   }
-  return helpCard() + momShareCard() + (live ? feedCard() : '') + handoffCard() + (live ? '' : feedCard()) + nightButton() + householdCard(true) + insCard() + leaveCard() + reportCard() + growCard() + hospCard() + todoHTML();
+  return helpCard() + momShareCard() + (trk.on ? trackerCard() : '') + (live ? feedCard() : '') + handoffCard() + (live ? '' : feedCard()) + nightButton() + householdCard(true) + insCard() + leaveCard() + reportCard() + growCard() + hospCard() + todoHTML();
 }
 function birthCheckCard(){
   const i = H().info;
@@ -3689,6 +3697,15 @@ $('#app').addEventListener('click', async e => {
     if(!ok) ok = await copyText(text);
     toast(ok ? 'Link ready to send' : 'Couldn’t copy on this device'); return;
   }
+  if(ds.trkpost){
+    const text = val('trk-text'); if(!text && !trkPhoto){ toast('Write something or add a photo'); return; }
+    try{ await trackApi({action:'post', text, photo: trkPhoto || ''}); trkDraft = ''; trkPhoto = null; render(); document.getElementById('tracker')?.scrollIntoView({block:'start'}); toast('Posted to the tracker'); }
+    catch(e){ trkDraft = text; toast(e.message || 'Couldn’t post. Check your connection.'); }
+    return;
+  }
+  if(ds.trkphotox){ trkDraft = val('trk-text'); trkPhoto = null; render(); return; }
+  if(ds.trkdel){ if(!confirm('Delete this update from the tracker?')) return; try{ await trackApi({action:'delpost', id: ds.trkdel}); render(); }catch(e){ toast('Couldn’t delete. Try again.'); } return; }
+  if(ds.trkalbum){ try{ await trackApi({action:'album', url: val('trk-album')}); render(); toast(trk.album ? 'Album link added' : 'Album link removed'); }catch(e){ toast(e.message || 'Couldn’t save the link'); } return; }
   if(ds.trkoff){ if(!confirm('Turn off the tracker? The link will stop working for everyone.')) return; try{ await trackApi({action:'off'}); render(); toast('Tracker turned off'); }catch(e){ toast('Couldn’t turn it off. Try again.'); } return; }
   if(ds.famsend || ds.famcopy){
     { const st = TRK_FROM_TEXT[ds.famsend || ds.famcopy]; if(st != null && trk.on && (trk.stage || 0) < st) trackSet(st, true); }
@@ -4054,6 +4071,13 @@ $('#app').addEventListener('change', async e => {
   if(ds.insdays){ const n = Math.round(Number(el.value)); if(n >= 1 && n <= 120){ ADM().insDays = n; touchMeta(); render(); document.getElementById('admin')?.scrollIntoView({block:'start'}); } return; }
   if(ds.fundbal){ const a = FUND().accounts.find(x => x.id === ds.fundbal); if(a){ a.balance = Math.max(0, Number(el.value) || 0); a.asOf = todayKey(); touchMeta(); render(); document.getElementById('fund')?.scrollIntoView({block:'start'}); } return; }
   if(ds.fundcustom){ const n = Number(el.value); if(n >= 0){ FUND().monthly = n; touchMeta(); render(); document.getElementById('fund')?.scrollIntoView({block:'start'}); } return; }
+  if(ds.trkphoto){
+    const file = el.files && el.files[0]; if(!file) return;
+    trkDraft = val('trk-text');
+    try{ trkPhoto = await compressImage(file, 1080, 0.7); if(trkPhoto.length > 340000) trkPhoto = await compressImage(file, 800, 0.6); render(); document.getElementById('tracker')?.scrollIntoView({block:'start'}); toast('Photo ready to post'); }
+    catch(err){ toast('Couldn’t use that photo. Try another.'); }
+    return;
+  }
   if(ds.memphoto){
     const file = el.files && el.files[0]; if(!file) return;
     const keep = {d: val('mm-date'), t: val('mm-title'), x: val('mm-text')};

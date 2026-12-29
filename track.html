@@ -37,6 +37,13 @@
   .live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
   .live::before{content:"";width:8px;height:8px;border-radius:50%;background:#5be38b;box-shadow:0 0 8px #5be38b}
   .done-banner .dot{font-size:24px}
+  .album{display:block;text-align:center;margin-top:16px;padding:14px;border-radius:16px;background:linear-gradient(90deg,#7c6cff,#5aa9ff);color:#fff;font-weight:700;text-decoration:none;font-size:17px}
+  .feed{margin-top:22px}.feed h2{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:0 4px 10px}
+  .post{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
+  .post.new{border-color:var(--glow);box-shadow:0 0 0 3px rgba(255,211,110,.12)}
+  .post time{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+  .post p{white-space:pre-wrap;font-size:16px}
+  .post img{display:block;width:100%;border-radius:12px;margin-top:10px;background:#0e0b20;min-height:120px;object-fit:cover}
   canvas{position:fixed;inset:0;pointer-events:none;z-index:5}
   @media (max-width:380px){.dot{width:40px;height:40px;font-size:18px}.track{top:17px}.st span{font-size:10px}}
   @media (prefers-reduced-motion:reduce){.st.now .dot{animation:none}.track i{transition:none}}
@@ -48,7 +55,7 @@
 <script>
 (function(){
   var token = (location.hash.match(/t=([A-Za-z0-9_-]+)/) || [])[1] || '';
-  var app = document.getElementById('app'), last = -1, timer = null;
+  var app = document.getElementById('app'), last = -1, timer = null, photos = {};
   var LABELS = ['Order placed','Prep','On the way','Baking','Quality check','Delivered!'];
   var ICONS = ['📝','🔥','🚗','🏥','🤫','💙'];
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -78,8 +85,19 @@
       LABELS.map(function(l, i){ return '<div class="st ' + (i < d.stage ? 'done' : i === d.stage ? 'now' : '') + '"><div class="dot">' + (i < d.stage ? '✓' : ICONS[i]) + '</div><span>' + l + '</span></div>'; }).join('') +
       '</div><div class="status"><b>' + c[0] + '</b><p>' + c[1] + '</p></div>' +
       '<div class="when">Updated ' + new Date(d.at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' · ' + ago(d.at) + '</div></div>' +
-      '<p class="rules"><b>Please keep this link and every update to yourselves.</b><br>No calls or texts for now. Updates will come in the family group chat.<br>No posting until they share the news first. 💜</p>';
+      (/^https:\/\//.test(d.album || '') ? '<a class="album" href="' + esc(d.album) + '" target="_blank" rel="noopener noreferrer">📸 See the photos</a>' : '') +
+      ((d.updates || []).length ? '<div class="feed"><h2>Updates</h2>' + d.updates.slice().reverse().map(function(u, i){
+        var when = new Date(u.at);
+        return '<div class="post' + (i === 0 && Date.now() - u.at < 3600000 ? ' new' : '') + '"><time>' + when.toLocaleDateString([], {weekday:'short'}) + ' ' + when.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' · ' + ago(u.at) + '</time>' +
+          (u.text ? '<p>' + esc(u.text) + '</p>' : '') + (u.photo ? '<img data-ph="' + esc(u.id) + '" alt="Photo update"' + (photos[u.id] ? ' src="' + photos[u.id] + '"' : '') + '>' : '') + '</div>';
+      }).join('') + '</div>' : '') +
+      '<p class="rules"><b>Please keep this link and every update to yourselves.</b><br>No calls or texts for now. Updates will show up here and in the family group chat.<br>No posting until they share the news first. 💜</p>';
     requestAnimationFrame(function(){ var b = document.getElementById('bar'); if(b) b.style.width = pct + '%'; });
+    Array.prototype.forEach.call(document.querySelectorAll('img[data-ph]:not([src])'), function(img){
+      var id = img.getAttribute('data-ph');
+      fetch('/api/track?t=' + encodeURIComponent(token) + '&ph=' + encodeURIComponent(id), {cache:'no-store'}).then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(p){ if(p && /^data:image\//.test(p.data)){ photos[id] = p.data; img.src = p.data; } }).catch(function(){});
+    });
     if(d.stage === 5 && last !== 5 && last !== -2) confetti();
     last = d.stage;
   }
