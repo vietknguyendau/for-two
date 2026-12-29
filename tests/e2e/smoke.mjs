@@ -87,7 +87,7 @@ try{
   check('fund math matches the formula', await V.pg.evaluate("Math.abs(fv(1000, 250, 6, 12) - (1000*Math.pow(1.005,12) + 250*(Math.pow(1.005,12)-1)/0.005)) < 0.01 && fv(0, 100, 0, 12) === 1200"));
   await V.pg.click('[data-book="1"]');
   check('memory book opens', (await V.pg.textContent('#app')).includes('He hated it')); await V.pg.click('[data-book="0"]');
-  check('birth text asks family to keep it private', await V.pg.evaluate("familyTexts().find(t => t.id === 'born').text.includes('first to post on social media') && familyTexts().find(t => t.id === 'born').text.includes('Viet will keep everyone updated')"));
+  check('birth text asks family to keep it private', await V.pg.evaluate("familyTexts().find(t => t.id === 'born').text.includes('hold off on posting') && familyTexts().find(t => t.id === 'born').text.includes('no calls or texts')"));
   check('a local snapshot exists for today', await V.pg.evaluate("snapshots().length >= 1"));
   await V.pg.evaluate("sync.mode = 'offline'; updateSyncPill()");
   check('offline is shown honestly', /Offline/.test(await V.pg.textContent('#syncpill')));
