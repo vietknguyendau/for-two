@@ -17,14 +17,14 @@
   h1{text-align:center;font-size:30px;line-height:1.15;margin:6px 0 4px;font-weight:800}
   h1 small{display:block;font-size:14px;font-weight:600;color:var(--muted);letter-spacing:0;margin-top:6px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px 16px;margin-top:20px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
-  .steps{display:grid;grid-template-columns:repeat(5,1fr);position:relative;margin:4px 0 2px}
-  .track{position:absolute;left:10%;right:10%;top:21px;height:6px;background:var(--line);border-radius:6px;overflow:hidden}
+  .steps{display:grid;grid-template-columns:repeat(7,1fr);position:relative;margin:4px 0 2px}
+  .track{position:absolute;left:7.1%;right:7.1%;top:18px;height:6px;background:var(--line);border-radius:6px;overflow:hidden}
   .track i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--done),var(--on));border-radius:6px;transition:width 1.2s cubic-bezier(.2,.8,.2,1)}
   .st{display:flex;flex-direction:column;align-items:center;gap:8px;position:relative;z-index:1}
-  .dot{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-size:22px;background:var(--bg);border:3px solid var(--line);transition:all .5s}
+  .dot{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-size:22px;background:var(--bg);border:3px solid var(--line);transition:all .5s}
   .st.done .dot{border-color:var(--done);background:#2c2466}
   .st.now .dot{border-color:var(--glow);background:#3a2f12;box-shadow:0 0 0 6px rgba(255,211,110,.18),0 0 24px rgba(255,211,110,.55);animation:pulse 1.8s ease-in-out infinite}
-  .st span{font-size:11px;text-align:center;color:var(--muted);line-height:1.2;font-weight:600}
+  .st span{font-size:11px;text-align:center;color:var(--muted);line-height:1.2;font-weight:600;padding:0 1px;hyphens:auto}
   .st.now span{color:var(--glow)} .st.done span{color:var(--ink)}
   @keyframes pulse{50%{transform:scale(1.08)}}
   .status{text-align:center;margin-top:24px}
@@ -45,7 +45,7 @@
   .post p{white-space:pre-wrap;font-size:16px}
   .post img{display:block;width:100%;border-radius:12px;margin-top:10px;background:#0e0b20;min-height:120px;object-fit:cover}
   canvas{position:fixed;inset:0;pointer-events:none;z-index:5}
-  @media (max-width:380px){.dot{width:40px;height:40px;font-size:18px}.track{top:17px}.st span{font-size:10px}}
+  @media (max-width:400px){.dot{width:36px;height:36px;font-size:16px}.track{top:15px}.st span{font-size:9.5px}}
   @media (prefers-reduced-motion:reduce){.st.now .dot{animation:none}.track i{transition:none}}
 </style>
 </head>
@@ -56,20 +56,22 @@
 (function(){
   var token = (location.hash.match(/t=([A-Za-z0-9_-]+)/) || [])[1] || '';
   var app = document.getElementById('app'), last = -1, timer = null, photos = {};
-  var LABELS = ['Waiting','On the way','Baking','Quality check','Delivered!'];
-  var ICONS = ['⏳','🚗','🏥','🤫','💙'];
-  function step(s){ return s <= 1 ? 0 : s - 1; }
+  var LABELS = ['Waiting','Heading in','Triage','Delivery room','He’s here!','Postpartum room','Ready for visitors'];
+  var ICONS = ['⏳','🚗','🩺','🤫','💙','🛏️','🎉'];
+  var LAST = LABELS.length - 1;
+  function step(s){ return Math.max(0, Math.min(LAST, s)); }
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function copy(d){
     var m = esc(d.mom), b = esc(d.baby);
     return [
       ['Waiting', 'No news yet. Updates will show up here when there’s something to share.'],
-      ['Waiting', 'No news yet. Updates will show up here when there’s something to share.'],
-      ['Headed to the hospital 🚗', 'On the way. Next stop: settled in.'],
-      ['Settled in and baking 🔥', m + ' is checked in and doing well. This part can take a while.'],
-      ['Final quality check 🤫', 'Phones are down for the big moment. The next update is the big one.'],
-      [b + ' is here! 💙', 'Mom and baby are doing well. Please wait for them to share the news themselves.']
-    ][d.stage] || ['', ''];
+      ['Heading in 🚗', 'On the way to the hospital.'],
+      ['In triage 🩺', 'At the hospital getting checked. This part can take a while.'],
+      ['In the delivery room 🤫', 'Phones are down for the big moment. The next update is the big one.'],
+      [b + ' is here! 💙', 'Please wait for them to share the news before telling anyone or posting.'],
+      ['In the postpartum room 🛏️', 'Resting and getting to know ' + b + '. Please hold off on visits for now.'],
+      ['Ready for visitors 🎉', 'Text Viet before coming over. If you’ve been sick or around anyone who’s sick, please wait a week. If you’re healthy, please still wear a mask around ' + b + '.']
+    ][step(d.stage)] || ['', ''];
   }
   function ago(ts){
     var m = Math.round((Date.now() - ts) / 60000);
@@ -77,7 +79,7 @@
     var h = Math.floor(m / 60); return h + ' hr' + (h > 1 ? 's' : '') + (m % 60 ? ' ' + (m % 60) + ' min' : '') + ' ago';
   }
   function render(d){
-    var c = copy(d), cur = step(d.stage), pct = cur / 4 * 100;
+    var c = copy(d), cur = step(d.stage), pct = cur / LAST * 100;
     document.title = esc(d.baby) + ' Tracker';
     app.innerHTML =
       '<div class="brand"><span class="live">Live</span></div>' +
@@ -99,8 +101,8 @@
       fetch('/api/track?t=' + encodeURIComponent(token) + '&ph=' + encodeURIComponent(id), {cache:'no-store'}).then(function(r){ return r.ok ? r.json() : null; })
         .then(function(p){ if(p && /^data:image\//.test(p.data)){ photos[id] = p.data; img.src = p.data; } }).catch(function(){});
     });
-    if(d.stage === 5 && last !== 5 && last !== -2) confetti();
-    last = d.stage;
+    if(cur === 4 && last !== 4) confetti();
+    last = cur;
   }
   function load(){
     if(!token){ app.innerHTML = '<p class="msg">This link is missing its code. Ask for the link again.</p>'; return; }

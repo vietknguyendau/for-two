@@ -12,14 +12,18 @@ const KEY = "ft:track";
 const PH = "ft:trackph";
 const MAX_UPDATES = 30, MAX_PHOTO = 350000;
 const PID = /^[a-z0-9]{6,24}$/;
-const MAX_STAGE = 5;
+// Stages: 0 Waiting, 1 Heading in, 2 Triage, 3 Delivery room, 4 He's here, 5 Postpartum room, 6 Ready for visitors.
+const MAX_STAGE = 6;
 const clean = (s, n) => String(s || "").replace(/[<>]/g, "").trim().slice(0, n);
 const h = s => createHash("sha256").update(String(s)).digest();
 
 async function load() {
   const raw = await redis.get(KEY);
   if (!raw) return null;
-  try { return typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return null; }
+  let t; try { t = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return null; }
+  // Links made before the 7-step list used 0 waiting, 2 heading in, 3 settled in, 4 pushing, 5 born.
+  if (t && t.v !== 2) { t.stage = ({ 0: 0, 1: 0, 2: 1, 3: 2, 4: 3, 5: 4 })[t.stage] ?? 0; t.v = 2; }
+  return t;
 }
 const publicView = t => ({ stage: t.stage, at: t.at, mom: t.mom, baby: t.baby, album: t.album || "",
   updates: (t.updates || []).map(u => ({ id: u.id, at: u.at, text: u.text, photo: !!u.photo })) });
@@ -54,15 +58,14 @@ export default async function handler(req, res) {
       if (body.action === "off") { await redis.del(KEY, PH); return res.status(200).json({ on: false }); }
       if (body.action === "new") {
         await redis.del(PH);
-        cur = { on: true, updates: [], album: "", token: randomBytes(18).toString("base64url"), stage: 0, at: Date.now(), mom: clean(body.mom, 30) || "Mom", baby: clean(body.baby, 30) || "Baby" };
+        cur = { v: 2, on: true, updates: [], album: "", token: randomBytes(18).toString("base64url"), stage: 0, at: Date.now(), mom: clean(body.mom, 30) || "Mom", baby: clean(body.baby, 30) || "Baby" };
         await redis.set(KEY, JSON.stringify(cur));
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });
       }
       if (body.action === "stage") {
         if (!cur || !cur.on) return res.status(409).json({ error: "Tracker is off." });
         const s = Number(body.stage);
-        // Stage 1 (labor started) is never shown to family.
-        if (!Number.isInteger(s) || s < 0 || s > MAX_STAGE || s === 1) return res.status(400).json({ error: "Bad stage" });
+        if (!Number.isInteger(s) || s < 0 || s > MAX_STAGE) return res.status(400).json({ error: "Bad stage" });
         cur.stage = s; cur.at = Date.now();
         await redis.set(KEY, JSON.stringify(cur));
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });

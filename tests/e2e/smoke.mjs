@@ -93,9 +93,8 @@ try{
   const link = await V.pg.evaluate('trackUrl()');
   const fam = await V.ctx.newPage(); await fam.goto(link); await fam.waitForTimeout(800);
   const famText = await fam.textContent('body');
-  check('family tracker link shows the stage', famText.includes('Xander Tracker') && famText.includes('Settled in and baking'));
+  check('family tracker link shows the stage', famText.includes('Xander Tracker') && famText.includes('In the delivery room'));
   check('tracker never mentions labor starting', !famText.includes('in labor') && !famText.includes('Prep') && !famText.includes('Order placed') && !famText.includes('Any day now'));
-  check('no labor-started button in the app', await V.pg.evaluate("!document.querySelector('[data-trkset=\"1\"]')"));
   check('tracker page shows nothing private', !famText.includes('private note') && !famText.includes('Hep B'));
   await V.pg.evaluate("trk.on = true; tab='today'; render()");
   await V.pg.evaluate("trackApi({action:'post', text:'6 cm and doing great', photo:'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ'})"); await V.pg.waitForTimeout(400);
@@ -103,8 +102,10 @@ try{
   await fam.reload(); await fam.waitForTimeout(1200);
   check('family sees the posted update and album button', (await fam.textContent('body')).includes('6 cm and doing great') && (await fam.textContent('body')).includes('See the photos'));
   check('update photo loads for family', await fam.evaluate("!!document.querySelector('img[data-ph]') && (document.querySelector('img[data-ph]').getAttribute('src') || '').startsWith('data:image/')"));
-  await V.pg.evaluate('trackSet(5, true)'); await fam.reload(); await fam.waitForTimeout(800);
+  await V.pg.evaluate('trackSet(4, true)'); await fam.reload(); await fam.waitForTimeout(800);
   check('tracker shows he’s here', (await fam.textContent('body')).includes('Xander is here'));
+  await V.pg.evaluate('trackSet(6, true)'); await fam.reload(); await fam.waitForTimeout(800);
+  check('ready for visitors shows the health asks', (await fam.textContent('body')).includes('Ready for visitors') && (await fam.textContent('body')).includes('wear a mask'));
   await V.pg.evaluate("trackApi({action:'off'})"); await V.pg.waitForTimeout(300); await fam.reload(); await fam.waitForTimeout(800);
   check('turned-off link stops working', (await fam.textContent('body')).includes('isn’t active'));
   check('a local snapshot exists for today', await V.pg.evaluate("snapshots().length >= 1"));
