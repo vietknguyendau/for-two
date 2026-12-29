@@ -94,6 +94,19 @@ try{
   const fam = await V.ctx.newPage(); await fam.goto(link); await fam.waitForTimeout(800);
   const famText = await fam.textContent('body');
   check('family tracker link shows the stage', famText.includes('Xander Tracker') && famText.includes('In the delivery room'));
+  // Headless Chromium always reports notifications as blocked; stand in for the phone's permission and push service.
+  await fam.addInitScript(() => {
+    let perm = 'default';
+    Object.defineProperty(Notification, 'permission', {get: () => perm});
+    Notification.requestPermission = async () => (perm = 'granted');
+    Object.defineProperty(PushManager.prototype, 'subscribe', {value: async () => ({endpoint:'https://push.example/test-phone', toJSON(){ return {endpoint:this.endpoint, keys:{p256dh:'BPk', auth:'au'}}; }})});
+    Object.defineProperty(PushManager.prototype, 'getSubscription', {value: async () => null});
+  });
+  await fam.reload(); await fam.waitForTimeout(800);
+  await fam.click('[data-bell="on"]', {timeout: 5000}); await fam.waitForTimeout(1500);
+  check('family can turn on alerts', (await fam.textContent('body')).includes('Alerts are on'));
+  await V.pg.evaluate("trkAt = 0; trackApi({action:'get'})"); await V.pg.waitForTimeout(400);
+  check('app shows how many phones get alerts', await V.pg.evaluate('trk.alerts === 1'));
   check('tracker never mentions labor starting', !famText.includes('in labor') && !famText.includes('Prep') && !famText.includes('Order placed') && !famText.includes('Any day now'));
   check('tracker page shows nothing private', !famText.includes('private note') && !famText.includes('Hep B'));
   await V.pg.evaluate("trk.on = true; tab='today'; render()");

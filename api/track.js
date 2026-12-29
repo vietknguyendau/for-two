@@ -1,6 +1,7 @@
 import { Redis } from "@upstash/redis";
 import { randomBytes, timingSafeEqual, createHash } from "node:crypto";
 import { checkPin } from "./_auth.js";
+import webpush from "web-push";
 
 // Family tracker: a read-only link that shows only the labor stage and when it changed.
 // Family members open /track.html#t=<token>; the token lives in the URL hash so it
@@ -12,6 +13,35 @@ const KEY = "ft:track";
 const PH = "ft:trackph";
 const MAX_UPDATES = 30, MAX_PHOTO = 350000;
 const PID = /^[a-z0-9]{6,24}$/;
+const SUBS = "ft:tracksubs", VAPID = "ft:vapid", MAX_SUBS = 200;
+
+// Alerts use standard Web Push (free, no third-party account). Keys are made once and kept in Redis.
+async function vapid() {
+  const raw = await redis.get(VAPID);
+  if (raw) { try { return typeof raw === "string" ? JSON.parse(raw) : raw; } catch {} }
+  const k = webpush.generateVAPIDKeys();
+  await redis.set(VAPID, JSON.stringify(k));
+  return k;
+}
+const okSub = s => s && typeof s.endpoint === "string" && /^https:\/\//.test(s.endpoint) && s.endpoint.length < 1000
+  && s.keys && typeof s.keys.p256dh === "string" && typeof s.keys.auth === "string" && s.keys.p256dh.length < 200 && s.keys.auth.length < 100;
+async function subCount() { const all = await redis.hgetall(SUBS); return all ? Object.keys(all).length : 0; }
+// Lock screens can be seen by others, so the alert never says what happened.
+async function notifyFamily(cur, req) {
+  const all = (await redis.hgetall(SUBS)) || {};
+  const ids = Object.keys(all); if (!ids.length) return;
+  const keys = await vapid();
+  const host = (req.headers && (req.headers["x-forwarded-host"] || req.headers.host)) || "for-two.app";
+  const payload = JSON.stringify({ title: `${cur.baby} Tracker`, body: "New update. Tap to see.", url: `/track.html#t=${cur.token}` });
+  const send = globalThis.__FT_PUSH__ || ((sub, data, opts) => webpush.sendNotification(sub, data, opts));
+  const opts = { TTL: 6 * 3600, urgency: "high", vapidDetails: { subject: `https://${host}`, publicKey: keys.publicKey, privateKey: keys.privateKey } };
+  const jobs = ids.map(async id => {
+    let sub; try { sub = typeof all[id] === "string" ? JSON.parse(all[id]) : all[id]; } catch { return redis.hdel(SUBS, id); }
+    try { await send(sub, payload, opts); }
+    catch (e) { if (e && (e.statusCode === 404 || e.statusCode === 410)) await redis.hdel(SUBS, id); }
+  });
+  await Promise.race([Promise.allSettled(jobs), new Promise(r => setTimeout(r, 5000))]);
+}
 // Stages: 0 Waiting, 1 Heading in, 2 Triage, 3 Delivery room, 4 He's here, 5 Postpartum room, 6 Ready for visitors.
 const MAX_STAGE = 6;
 const clean = (s, n) => String(s || "").replace(/[<>]/g, "").trim().slice(0, n);
@@ -25,6 +55,7 @@ async function load() {
   if (t && t.v !== 2) { t.stage = ({ 0: 0, 1: 0, 2: 1, 3: 2, 4: 3, 5: 4 })[t.stage] ?? 0; t.v = 2; }
   return t;
 }
+const okToken = (cur, t) => !!(cur && cur.on && typeof t === "string" && t.length >= 20 && timingSafeEqual(h(t), h(cur.token)));
 const publicView = t => ({ stage: t.stage, at: t.at, mom: t.mom, baby: t.baby, album: t.album || "",
   updates: (t.updates || []).map(u => ({ id: u.id, at: u.at, text: u.text, photo: !!u.photo })) });
 const okAlbum = u => { try { const x = new URL(u); return x.protocol === "https:" && u.length <= 300; } catch { return false; } };
@@ -36,8 +67,17 @@ export default async function handler(req, res) {
   if (!redis) return res.status(500).json({ error: "Database not connected." });
   try {
     if (req.method === "GET") {
-      const t = String((req.query && req.query.t) || "");
+      const q = req.query || {};
+      if (q.manifest) {
+        const cur = await load();
+        if (!okToken(cur, String(q.manifest))) return res.status(404).json({ error: "Not found" });
+        res.setHeader("Content-Type", "application/manifest+json");
+        return res.status(200).send(JSON.stringify({ name: `${cur.baby} Tracker`, short_name: `${cur.baby}`, start_url: `/track.html#t=${cur.token}`, scope: "/track.html", display: "standalone",
+          background_color: "#14112a", theme_color: "#14112a", icons: [{ src: "/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png" }] }));
+      }
+      const t = String(q.t || "");
       const cur = await load();
+      if (q.vapid) { if (!okToken(cur, t)) return res.status(404).json({ error: "Not found" }); return res.status(200).json({ key: (await vapid()).publicKey }); }
       if (!cur || !cur.on || t.length < 20 || !timingSafeEqual(h(t), h(cur.token))) {
         return res.status(404).json({ error: "This tracker link isn’t active." });
       }
@@ -50,14 +90,25 @@ export default async function handler(req, res) {
       return res.status(200).json(publicView(cur));
     }
     if (req.method === "POST") {
+      const pre = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
+      if (pre.action === "subscribe" || pre.action === "unsubscribe") {
+        const cur = await load();
+        if (!okToken(cur, String(pre.t || ""))) return res.status(404).json({ error: "This tracker link isn’t active." });
+        if (pre.action === "unsubscribe") { if (typeof pre.endpoint === "string") await redis.hdel(SUBS, createHash("sha256").update(pre.endpoint).digest("hex").slice(0, 32)); return res.status(200).json({ ok: true }); }
+        if (!okSub(pre.sub)) return res.status(400).json({ error: "Bad subscription" });
+        if (await subCount() >= MAX_SUBS) return res.status(429).json({ error: "Too many devices" });
+        const id = createHash("sha256").update(pre.sub.endpoint).digest("hex").slice(0, 32);
+        await redis.hset(SUBS, { [id]: JSON.stringify({ endpoint: pre.sub.endpoint, keys: { p256dh: pre.sub.keys.p256dh, auth: pre.sub.keys.auth } }) });
+        return res.status(200).json({ ok: true });
+      }
       const denied = await checkPin(redis, req);
       if (denied) return res.status(denied.status).json({ error: denied.error, code: denied.code });
       const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
       let cur = await load();
-      if (body.action === "get") return res.status(200).json(cur && cur.on ? { on: true, token: cur.token, ...publicView(cur) } : { on: false });
-      if (body.action === "off") { await redis.del(KEY, PH); return res.status(200).json({ on: false }); }
+      if (body.action === "get") return res.status(200).json(cur && cur.on ? { on: true, token: cur.token, alerts: await subCount(), ...publicView(cur) } : { on: false });
+      if (body.action === "off") { await redis.del(KEY, PH, SUBS); return res.status(200).json({ on: false }); }
       if (body.action === "new") {
-        await redis.del(PH);
+        await redis.del(PH, SUBS);
         cur = { v: 2, on: true, updates: [], album: "", token: randomBytes(18).toString("base64url"), stage: 0, at: Date.now(), mom: clean(body.mom, 30) || "Mom", baby: clean(body.baby, 30) || "Baby" };
         await redis.set(KEY, JSON.stringify(cur));
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });
@@ -66,8 +117,10 @@ export default async function handler(req, res) {
         if (!cur || !cur.on) return res.status(409).json({ error: "Tracker is off." });
         const s = Number(body.stage);
         if (!Number.isInteger(s) || s < 0 || s > MAX_STAGE) return res.status(400).json({ error: "Bad stage" });
+        const moved = cur.stage !== s;
         cur.stage = s; cur.at = Date.now();
         await redis.set(KEY, JSON.stringify(cur));
+        if (moved && !body.silent) await notifyFamily(cur, req);
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });
       }
       if (!cur || !cur.on) return res.status(409).json({ error: "Tracker is off." });
@@ -82,6 +135,7 @@ export default async function handler(req, res) {
         for (const u of drop) if (u.photo) await redis.hdel(PH, u.id);
         cur.updates = cur.updates.slice(-MAX_UPDATES); cur.at = Date.now();
         await save(cur);
+        if (!body.silent) await notifyFamily(cur, req);
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });
       }
       if (body.action === "delpost") {

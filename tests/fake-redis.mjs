@@ -22,7 +22,7 @@ export class FakeRedis {
 }
 export function call(handler, {method = 'GET', pin = '', body, query = {}, ip = '1.2.3.4'} = {}){
   return new Promise(resolve => {
-    const res = { code: 200, headers: {}, setHeader(k, v){ this.headers[k] = v; }, status(c){ this.code = c; return this; }, json(d){ resolve({ status: this.code, body: d }); } };
+    const res = { code: 200, headers: {}, setHeader(k, v){ this.headers[k] = v; }, status(c){ this.code = c; return this; }, json(d){ resolve({ status: this.code, body: d }); }, send(t){ let b = t; try{ b = JSON.parse(t); }catch(e){} resolve({ status: this.code, body: b, headers: this.headers }); } };
     handler({ method, query, body, headers: { 'x-app-pin': pin, 'x-vercel-forwarded-for': ip } }, res);
   });
 }

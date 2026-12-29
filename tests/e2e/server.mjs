@@ -10,7 +10,7 @@ export async function startServer(port = 4317, pin = 'test-pin-123'){
     const u = new URL(req.url, 'http://x');
     if(u.pathname.startsWith('/api/')){
       let body = ''; for await (const c of req) body += c;
-      const r = { status(c){ res.statusCode = c; return r; }, setHeader(k, v){ res.setHeader(k, v); }, json(d){ res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(d)); } };
+      const r = { status(c){ res.statusCode = c; return r; }, setHeader(k, v){ res.setHeader(k, v); }, json(d){ res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(d)); }, send(t){ res.end(t); } };
       const h = u.pathname === '/api/state' ? state : u.pathname === '/api/photo' ? photo : u.pathname === '/api/track' ? track : null;
       if(!h){ res.statusCode = 404; return res.end(); }
       return h({ method: req.method, headers: req.headers, query: Object.fromEntries(u.searchParams), body: body ? JSON.parse(body) : undefined }, r);

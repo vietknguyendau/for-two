@@ -2449,7 +2449,7 @@ async function trackApi(body){
   const r = await fetch('/api/track', {method:'POST', headers:{'content-type':'application/json', 'x-app-pin':pin}, body:JSON.stringify(body)});
   const d = await r.json().catch(() => ({}));
   if(!r.ok) throw new Error(d.error || 'Tracker unavailable');
-  trk = d.on ? {on:true, token:d.token, stage:d.stage, at:d.at, updates:d.updates || [], album:d.album || ''} : {on:false}; trkAt = Date.now();
+  trk = d.on ? {on:true, token:d.token, stage:d.stage, at:d.at, updates:d.updates || [], album:d.album || '', alerts: d.alerts ?? trk.alerts ?? 0} : {on:false}; trkAt = Date.now();
   lsSet('for-two-track', JSON.stringify(trk)); return trk;
 }
 function trackRefresh(){
@@ -2471,6 +2471,7 @@ function trackerCard(){
     <button class="btn mt" data-trknew="1" type="button" style="width:100%">Make the tracker link</button></div>`;
   const s = trk.stage || 0;
   return `<div class="card mt" id="tracker"><div class="top"><h3>🍕 Family tracker</h3><span class="small muted">Live · ${TRK_STAGES[s][0]}</span></div>
+    ${trk.alerts ? `<p class="small muted">🔔 ${trk.alerts} ${trk.alerts === 1 ? 'phone gets' : 'phones get'} alerts when you post or move it.</p>` : `<p class="small muted">Family can tap “Get alerts” on the page to get a notification when you post or move it.</p>`}
     <div class="trk-row" style="grid-template-columns:repeat(7,1fr)">${TRK_SHOWN.map(n => { const [t, i] = TRK_STAGES[n]; return `<button class="trk-st ${n < s ? 'done' : n === s ? 'now' : ''}" data-trkset="${n}" type="button" aria-pressed="${n === s}"><span>${n < s ? '✓' : i}</span><small>${t}</small></button>`; }).join('')}</div>
     <p class="small muted mt">Updated ${trk.at ? fmtClock(trk.at) : ''}. Sending a family update text moves it forward too.</p>
     <div class="lbl mt">Post an update for family</div>

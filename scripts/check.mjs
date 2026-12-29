@@ -1,6 +1,6 @@
 // Release gate: syntax-check every script the app ships, including the inline app script.
 import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import os from 'node:os'; import path from 'node:path';
-const files = ['api/state.js', 'api/photo.js', 'api/_auth.js', 'api/track.js', 'guides.js', 'hospital.js', 'grow.js', 'sw.js'].filter(f => fs.existsSync(f));
+const files = ['api/state.js', 'api/photo.js', 'api/_auth.js', 'api/track.js', 'track-sw.js', 'guides.js', 'hospital.js', 'grow.js', 'sw.js'].filter(f => fs.existsSync(f));
 const html = fs.readFileSync('index.html', 'utf8') + (fs.existsSync('track.html') ? fs.readFileSync('track.html', 'utf8') : '');
 const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 const tmp = path.join(os.tmpdir(), 'for-two-inline-check.js');

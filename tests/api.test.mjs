@@ -79,3 +79,32 @@ test('tracker links made before the 7 stages keep a sensible stage', async () =>
   db.db['ft:track'] = JSON.stringify({ on: true, token: 'z'.repeat(24), stage: 3, at: 1, mom: 'C', baby: 'X' });
   assert.equal((await call(track, { query: { t: 'z'.repeat(24) } })).body.stage, 2);
 });
+
+test('tracker alerts: token to subscribe, generic message, dead devices removed', async () => {
+  const sent = []; globalThis.__FT_PUSH__ = async (sub, data) => { sent.push({ sub, data: JSON.parse(data) }); if (sub.endpoint.includes('gone')) { const e = new Error('gone'); e.statusCode = 410; throw e; } };
+  const made = await call(track, { method: 'POST', pin: PIN, body: { action: 'new', mom: 'Christina', baby: 'Xander' }, ip: '7.7.7.1' });
+  const t = made.body.token;
+  const sub = ep => ({ endpoint: ep, keys: { p256dh: 'BPk', auth: 'au' } });
+  assert.equal((await call(track, { method: 'POST', body: { action: 'subscribe', t: 'w'.repeat(24), sub: sub('https://push.example/a') } })).status, 404);
+  assert.equal((await call(track, { method: 'POST', body: { action: 'subscribe', t, sub: sub('http://insecure/a') } })).status, 400);
+  assert.equal((await call(track, { method: 'POST', body: { action: 'subscribe', t, sub: sub('https://push.example/a') } })).status, 200);
+  assert.equal((await call(track, { method: 'POST', body: { action: 'subscribe', t, sub: sub('https://push.example/gone') } })).status, 200);
+  assert.equal((await call(track, { query: { t, vapid: '1' } })).body.key.length > 40, true);
+  const mf = await call(track, { query: { manifest: t } });
+  assert.equal(mf.body.start_url, `/track.html#t=${t}`);
+  assert.equal((await call(track, { query: { manifest: 'q'.repeat(24) } })).status, 404);
+  await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 4 }, ip: '7.7.7.1' });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].data.body, 'New update. Tap to see.');
+  assert.ok(!JSON.stringify(sent[0].data).includes('here'), 'alert never says what happened');
+  const got = await call(track, { method: 'POST', pin: PIN, body: { action: 'get' }, ip: '7.7.7.1' });
+  assert.equal(got.body.alerts, 1, 'device that returned 410 is removed');
+  sent.length = 0;
+  await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 4 }, ip: '7.7.7.1' });
+  assert.equal(sent.length, 0, 'no alert when the stage did not change');
+  await call(track, { method: 'POST', pin: PIN, body: { action: 'post', text: 'hi' }, ip: '7.7.7.1' });
+  assert.equal(sent.length, 1);
+  await call(track, { method: 'POST', pin: PIN, body: { action: 'off' }, ip: '7.7.7.1' });
+  assert.equal(await db.hgetall('ft:tracksubs'), null);
+  delete globalThis.__FT_PUSH__;
+});

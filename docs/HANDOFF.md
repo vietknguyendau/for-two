@@ -40,9 +40,12 @@ _Last updated: 2026-12-27 by Claude. Update this before stopping work._
 ## Family tracker (2026-12-28)
 - Pizza-tracker style page for family (`track.html`, `api/track.js`). Six stages: Order placed, Labor started, Heading in, Settled in, Pushing, He's here. Parents tap stages in the Go time card; sending a family update text advances it to match; the first labor text includes the link when the tracker is on. After birth the card appears with the announcement texts.
 
+## Tracker alerts (2026-12-29)
+- Family tap 🔔 Get alerts on the tracker page (iPhone: Add to Home Screen first). Parents' stage changes and posts send a generic notification. App card shows how many phones get alerts. `track-sw.js` handles notifications only (no caching).
+
 ## Test results (2026-12-27)
 - `npm run gate`: check passed; 13/13 tests pass.
-- `npm run test:e2e`: 34/34 pass (incl. tracker) (Chromium via Playwright, 390×900), including P1 request, handoff, household, visitor, night mode, dog checklist, a check that private recovery notes never reach the server, leave/insurance settings, calendar file, records/memories/fund sync, fund math, memory book.
+- `npm run test:e2e`: 40/40 pass (incl. tracker, alerts with a stubbed push service) (Chromium via Playwright, 390×900), including P1 request, handoff, household, visitor, night mode, dog checklist, a check that private recovery notes never reach the server, leave/insurance settings, calendar file, records/memories/fund sync, fund math, memory book.
 
 ## Known issues / risks
 - **Cloud sync is OFF in production**: `APP_PIN` is not set in Vercel. Needs Viet to choose a PIN (≥ 6 chars), add it, redeploy. Blocked on the family, by design.

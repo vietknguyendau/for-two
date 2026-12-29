@@ -8,6 +8,11 @@
 <meta name="theme-color" content="#14112a">
 <title>Baby Tracker</title>
 <link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="manifest" id="mf">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
   :root{--bg:#14112a;--card:#1f1a3d;--line:#352d63;--ink:#f4f1ff;--muted:#a9a2cc;--on:#8fd3ff;--glow:#ffd36e;--done:#7c6cff}
   *{box-sizing:border-box;margin:0}
@@ -44,6 +49,9 @@
   .post time{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
   .post p{white-space:pre-wrap;font-size:16px}
   .post img{display:block;width:100%;border-radius:12px;margin-top:10px;background:#0e0b20;min-height:120px;object-fit:cover}
+  .bell{display:block;width:100%;margin-top:14px;padding:14px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:700;font-size:16px;cursor:pointer}
+  .bell.on{border-color:#5be38b;color:#bff5d2}
+  .bell-help{font-size:13px;color:var(--muted);text-align:center;margin-top:8px;line-height:1.45}
   canvas{position:fixed;inset:0;pointer-events:none;z-index:5}
   @media (max-width:400px){.dot{width:36px;height:36px;font-size:16px}.track{top:15px}.st span{font-size:9.5px}}
   @media (prefers-reduced-motion:reduce){.st.now .dot{animation:none}.track i{transition:none}}
@@ -55,7 +63,44 @@
 <script>
 (function(){
   var token = (location.hash.match(/t=([A-Za-z0-9_-]+)/) || [])[1] || '';
-  var app = document.getElementById('app'), last = -1, timer = null, photos = {};
+  var app = document.getElementById('app'), last = -1, timer = null, photos = {}, seenAt = 0;
+  if(token){ document.getElementById('mf').setAttribute('href', '/api/track?manifest=' + encodeURIComponent(token)); }
+  var standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  var alertOn = false; try{ alertOn = localStorage.getItem('trk-alerts') === token && Notification.permission === 'granted'; }catch(e){}
+  function bellHTML(){
+    if(alertOn) return '<button class="bell on" data-bell="off" type="button">🔔 Alerts are on</button><p class="bell-help">You’ll get a notification when there’s an update. Tap to turn off.</p>';
+    if(ios && !standalone) return '<button class="bell" data-bell="ios" type="button">🔔 Get alerts</button><p class="bell-help" id="bell-help" hidden>On iPhone: tap the Share button <b>⬆︎</b>, then <b>Add to Home Screen</b>. Open the tracker from your Home Screen and tap Get alerts there.</p>';
+    if(!canPush) return '';
+    if(Notification.permission === 'denied') return '<p class="bell-help">Alerts are blocked for this site in your browser settings.</p>';
+    return '<button class="bell" data-bell="on" type="button">🔔 Get alerts for new updates</button>';
+  }
+  function b64(s){ var p = '='.repeat((4 - s.length % 4) % 4), r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(r.length); for(var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+  function setBell(){ var w = document.getElementById('bellbox'); if(w) w.innerHTML = bellHTML(); }
+  function turnOn(){
+    var reg;
+    Notification.requestPermission().then(function(p){
+      if(p !== 'granted') throw new Error('denied');
+      return navigator.serviceWorker.register('/track-sw.js', {scope: '/track.html'});
+    }).then(function(r){ reg = r; return navigator.serviceWorker.ready; })
+    .then(function(){ return fetch('/api/track?t=' + encodeURIComponent(token) + '&vapid=1').then(function(r){ return r.json(); }); })
+    .then(function(k){ return reg.pushManager.getSubscription().then(function(s){ return s || reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64(k.key)}); }); })
+    .then(function(sub){ return fetch('/api/track', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({action:'subscribe', t: token, sub: sub.toJSON()})}); })
+    .then(function(r){ if(!r.ok) throw new Error('save'); alertOn = true; try{ localStorage.setItem('trk-alerts', token); }catch(e){} setBell(); })
+    .catch(function(){ setBell(); alert('Couldn’t turn on alerts on this phone. You can still check this page anytime.'); });
+  }
+  function turnOff(){
+    navigator.serviceWorker.getRegistration('/track.html').then(function(reg){ return reg && reg.pushManager.getSubscription(); }).then(function(sub){
+      if(sub){ fetch('/api/track', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({action:'unsubscribe', t: token, endpoint: sub.endpoint})}); return sub.unsubscribe(); }
+    }).catch(function(){}).then(function(){ alertOn = false; try{ localStorage.removeItem('trk-alerts'); }catch(e){} setBell(); });
+  }
+  document.addEventListener('click', function(e){
+    var b = e.target.closest('[data-bell]'); if(!b) return;
+    var k = b.getAttribute('data-bell');
+    if(k === 'ios'){ var h = document.getElementById('bell-help'); if(h) h.hidden = false; return; }
+    if(k === 'on') turnOn(); else if(k === 'off') turnOff();
+  });
   var LABELS = ['Waiting','Heading in','Triage','Delivery room','He’s here!','Postpartum room','Ready for visitors'];
   var ICONS = ['⏳','🚗','🩺','🤫','💙','🛏️','🎉'];
   var LAST = LABELS.length - 1;
@@ -80,7 +125,9 @@
   }
   function render(d){
     var c = copy(d), cur = step(d.stage), pct = cur / LAST * 100;
-    document.title = esc(d.baby) + ' Tracker';
+    var latest = Math.max(d.at || 0, ((d.updates || []).slice(-1)[0] || {}).at || 0);
+    if(!seenAt || !document.hidden) seenAt = latest;
+    document.title = (latest > seenAt ? '● ' : '') + d.baby + ' Tracker';
     app.innerHTML =
       '<div class="brand"><span class="live">Live</span></div>' +
       '<h1>' + esc(d.baby) + ' Tracker™<small>Special delivery for the ' + 'family</small></h1>' +
@@ -88,6 +135,7 @@
       LABELS.map(function(l, i){ return '<div class="st ' + (i < cur ? 'done' : i === cur ? 'now' : '') + '"><div class="dot">' + (i < cur ? '✓' : ICONS[i]) + '</div><span>' + l + '</span></div>'; }).join('') +
       '</div><div class="status"><b>' + c[0] + '</b><p>' + c[1] + '</p></div>' +
       '<div class="when">Updated ' + new Date(d.at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' · ' + ago(d.at) + '</div></div>' +
+      '<div id="bellbox">' + bellHTML() + '</div>' +
       (/^https:\/\//.test(d.album || '') ? '<a class="album" href="' + esc(d.album) + '" target="_blank" rel="noopener noreferrer">📸 See the photos</a>' : '') +
       ((d.updates || []).length ? '<div class="feed"><h2>Updates</h2>' + d.updates.slice().reverse().map(function(u, i){
         var when = new Date(u.at);
