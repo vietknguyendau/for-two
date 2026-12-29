@@ -1977,6 +1977,8 @@ function emergencyBox(){
 }
 // Texts for immediate family, one per stage. Viet sends them; "quiet" puts the phone away for delivery.
 const VISIT_TEXT = 'If you’ve been sick or around anyone who’s sick, please wait a week before visiting. If you’re healthy, we’d still ask you to wear a mask around Xander.';
+// Shared with family first; the parents announce on social media and to friends themselves.
+const KEEP_PRIVATE = 'Please keep the news to yourselves for now. We’d really appreciate being the first to post on social media and tell our friends.';
 function familyTexts(){
   const l = LB() || state.meta.laborLog || {}, hosp = H().info.hospital ? H().info.hospital.split(',')[0] : 'the hospital';
   const name = momName(), bw = birthWeight(), bt = H().info.birthTime;
@@ -1992,7 +1994,7 @@ function familyTexts(){
     {id:'quiet', title:'Going quiet for delivery', when:'When it’s time to push', quiet:true,
       text:`It’s almost time! I’m putting my phone away now so I can be fully with ${name}. The next text will be the big news. ❤️`},
     {id:'born', title:'He’s here!', when:'After Xander arrives',
-      text:`Xander is here! 💙${bt ? ` Born at ${fmtTime(bt)}` : ''}${bw ? `, ${fmtLbOz(bw)}` : ''}. Mom and baby are doing well. Photos coming soon. Please give us some time to rest before calling or visiting. ${VISIT_TEXT}`},
+      text:`Xander is here! 💙${bt ? ` Born at ${fmtTime(bt)}` : ''}${bw ? `, ${fmtLbOz(bw)}` : ''}. Mom and baby are doing well. Photos coming soon. ${KEEP_PRIVATE} Viet will keep everyone updated, so please don’t text or call for now while we rest. ${VISIT_TEXT}`},
     {id:'visits', title:'Visiting and health', when:'Before anyone visits',
       text:`Thank you all for the love! A few asks before visiting: ${VISIT_TEXT} Please wash your hands when you arrive, and text before coming over. 💙`}
   ];
