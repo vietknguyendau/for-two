@@ -1992,10 +1992,10 @@ function familyTexts(){
   return [
     {id:'start', title:'We’re in labor', when:'Right away',
       text: l.kind === 'water'
-        ? `Hi fam! ${name}’s water broke${l.start ? ` at ${fmtClock(l.start)}` : ''} 💜 Things are getting started. I’ll keep you posted here. Please keep updates in this chat and no calls for now 🙏${trackUrl() ? ` Follow along live: ${trackUrl()}` : ''}`
-        : `Hi fam! ${name} is in labor 💜 Contractions started${l.start ? ` around ${fmtClock(l.start)}` : ''} and we’re timing them at home for now. I’ll keep you posted here. Please keep updates in this chat and no calls for now 🙏${trackUrl() ? ` Follow along live: ${trackUrl()}` : ''}`},
+        ? `Hi fam! ${name}’s water broke${l.start ? ` at ${fmtClock(l.start)}` : ''} 💜 Things are getting started. I’ll keep you posted here. Please keep updates in this chat and no calls for now 🙏`
+        : `Hi fam! ${name} is in labor 💜 Contractions started${l.start ? ` around ${fmtClock(l.start)}` : ''} and we’re timing them at home for now. I’ll keep you posted here. Please keep updates in this chat and no calls for now 🙏`},
     {id:'leaving', title:'Heading in', when:'When you leave',
-      text:`We’re heading to ${hosp} now. ${name} is doing great. Next update once she’s settled in.`},
+      text:`We’re heading to ${hosp} now. ${name} is doing great. Next update once she’s settled in.${trackUrl() ? ` Follow along live: ${trackUrl()}` : ''}`},
     {id:'admitted', title:'Settled in', when:'Once you’re in a room',
       text:`We’re checked in at ${hosp} and settled in our room. ${name} is doing well. I’ll update here as things move along. Please no calls so we can focus 🙏`},
     {id:'quiet', title:'Going quiet for delivery', when:'When it’s time to push', quiet:true,
@@ -2438,8 +2438,10 @@ function fundCard(){
    Family tracker: a pizza-tracker style link for family. It shows only
    the stage and when it changed. Parents move it; family just watches.
    ================================================================== */
-const TRK_STAGES = [['Order placed','📝'],['Labor started','🔥'],['Heading in','🚗'],['Settled in','🏥'],['Pushing','🤫'],['He’s here','💙']];
-const TRK_FROM_TEXT = {start:1, leaving:2, admitted:3, quiet:4, born:5};
+const TRK_STAGES = [['Waiting','📝'],['(not shown)','🔥'],['Heading in','🚗'],['Settled in','🏥'],['Pushing','🤫'],['He’s here','💙']];
+// Christina's call: family sees nothing until we're heading in (labor can mean many things).
+const TRK_SHOWN = [0, 2, 3, 4, 5];
+const TRK_FROM_TEXT = {leaving:2, admitted:3, quiet:4, born:5};
 let trkPhoto = null, trkDraft = '';
 let trk = (() => { try{ return JSON.parse(lsGet('for-two-track') || 'null') || {on:false}; }catch(e){ return {on:false}; } })(), trkAt = 0, trkBusy = false;
 function trackUrl(){ return trk.on && trk.token ? `${location.origin}/track.html#t=${trk.token}` : ''; }
@@ -2465,11 +2467,11 @@ async function trackSet(stage, quietly){
 function trackerCard(){
   if(sync.mode !== 'synced') return `<div class="card mt"><div class="top"><h3>🍕 Family tracker</h3></div><p class="small muted">Turn on sync (More → Sync) to make a live link family can watch.</p></div>`;
   if(!trk.on) return `<div class="card mt" id="tracker"><div class="top"><h3>🍕 Family tracker</h3></div>
-    <p class="small">A pizza-tracker style link for the family group chat. You tap the stage here, and their screens update. It only shows the stage and the time, nothing else.</p>
+    <p class="small">A pizza-tracker style link for the family group chat. It shows “Any day now” until you tap Heading in, then you move it along. It only shows the stage, the time and anything you post.</p>
     <button class="btn mt" data-trknew="1" type="button" style="width:100%">Make the tracker link</button></div>`;
   const s = trk.stage || 0;
   return `<div class="card mt" id="tracker"><div class="top"><h3>🍕 Family tracker</h3><span class="small muted">Live · ${TRK_STAGES[s][0]}</span></div>
-    <div class="trk-row">${TRK_STAGES.map(([t, i], n) => `<button class="trk-st ${n < s ? 'done' : n === s ? 'now' : ''}" data-trkset="${n}" type="button" aria-pressed="${n === s}"><span>${n < s ? '✓' : i}</span><small>${t}</small></button>`).join('')}</div>
+    <div class="trk-row" style="grid-template-columns:repeat(5,1fr)">${TRK_SHOWN.map(n => { const [t, i] = TRK_STAGES[n]; return `<button class="trk-st ${n < s ? 'done' : n === s ? 'now' : ''}" data-trkset="${n}" type="button" aria-pressed="${n === s}"><span>${n < s ? '✓' : i}</span><small>${t}</small></button>`; }).join('')}</div>
     <p class="small muted mt">Updated ${trk.at ? fmtClock(trk.at) : ''}. Sending a family update text moves it forward too.</p>
     <div class="lbl mt">Post an update for family</div>
     <textarea id="trk-text" rows="2" maxlength="400" placeholder="e.g. 6 cm and doing great 💪">${esc(trkDraft)}</textarea>

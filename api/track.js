@@ -61,7 +61,8 @@ export default async function handler(req, res) {
       if (body.action === "stage") {
         if (!cur || !cur.on) return res.status(409).json({ error: "Tracker is off." });
         const s = Number(body.stage);
-        if (!Number.isInteger(s) || s < 0 || s > MAX_STAGE) return res.status(400).json({ error: "Bad stage" });
+        // Stage 1 (labor started) is never shown to family.
+        if (!Number.isInteger(s) || s < 0 || s > MAX_STAGE || s === 1) return res.status(400).json({ error: "Bad stage" });
         cur.stage = s; cur.at = Date.now();
         await redis.set(KEY, JSON.stringify(cur));
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });

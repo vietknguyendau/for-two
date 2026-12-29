@@ -17,8 +17,8 @@
   h1{text-align:center;font-size:30px;line-height:1.15;margin:6px 0 4px;font-weight:800}
   h1 small{display:block;font-size:14px;font-weight:600;color:var(--muted);letter-spacing:0;margin-top:6px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px 16px;margin-top:20px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
-  .steps{display:grid;grid-template-columns:repeat(6,1fr);position:relative;margin:4px 0 2px}
-  .track{position:absolute;left:8.3%;right:8.3%;top:21px;height:6px;background:var(--line);border-radius:6px;overflow:hidden}
+  .steps{display:grid;grid-template-columns:repeat(5,1fr);position:relative;margin:4px 0 2px}
+  .track{position:absolute;left:10%;right:10%;top:21px;height:6px;background:var(--line);border-radius:6px;overflow:hidden}
   .track i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--done),var(--on));border-radius:6px;transition:width 1.2s cubic-bezier(.2,.8,.2,1)}
   .st{display:flex;flex-direction:column;align-items:center;gap:8px;position:relative;z-index:1}
   .dot{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-size:22px;background:var(--bg);border:3px solid var(--line);transition:all .5s}
@@ -56,14 +56,15 @@
 (function(){
   var token = (location.hash.match(/t=([A-Za-z0-9_-]+)/) || [])[1] || '';
   var app = document.getElementById('app'), last = -1, timer = null, photos = {};
-  var LABELS = ['Order placed','Prep','On the way','Baking','Quality check','Delivered!'];
-  var ICONS = ['📝','🔥','🚗','🏥','🤫','💙'];
+  var LABELS = ['Order placed','On the way','Baking','Quality check','Delivered!'];
+  var ICONS = ['📝','🚗','🏥','🤫','💙'];
+  function step(s){ return s <= 1 ? 0 : s - 1; }
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function copy(d){
     var m = esc(d.mom), b = esc(d.baby);
     return [
       ['Any day now 👀', 'The order is in. We’ll start tracking as soon as things get going.'],
-      [m + ' is in labor!', 'Things are getting started. Stay tuned.'],
+      ['Any day now 👀', 'The order is in. We’ll start tracking as soon as things get going.'],
       ['Headed to the hospital 🚗', 'On the way. Next stop: settled in.'],
       ['Settled in and baking 🔥', m + ' is checked in and doing well. This part can take a while.'],
       ['Final quality check 🤫', 'Phones are down for the big moment. The next update is the big one.'],
@@ -76,13 +77,13 @@
     var h = Math.floor(m / 60); return h + ' hr' + (h > 1 ? 's' : '') + (m % 60 ? ' ' + (m % 60) + ' min' : '') + ' ago';
   }
   function render(d){
-    var c = copy(d), pct = d.stage / 5 * 100;
+    var c = copy(d), cur = step(d.stage), pct = cur / 4 * 100;
     document.title = esc(d.baby) + ' Tracker';
     app.innerHTML =
       '<div class="brand"><span class="live">Live</span></div>' +
       '<h1>' + esc(d.baby) + ' Tracker™<small>Special delivery for the ' + 'family</small></h1>' +
       '<div class="card"><div class="steps"><div class="track"><i id="bar"></i></div>' +
-      LABELS.map(function(l, i){ return '<div class="st ' + (i < d.stage ? 'done' : i === d.stage ? 'now' : '') + '"><div class="dot">' + (i < d.stage ? '✓' : ICONS[i]) + '</div><span>' + l + '</span></div>'; }).join('') +
+      LABELS.map(function(l, i){ return '<div class="st ' + (i < cur ? 'done' : i === cur ? 'now' : '') + '"><div class="dot">' + (i < cur ? '✓' : ICONS[i]) + '</div><span>' + l + '</span></div>'; }).join('') +
       '</div><div class="status"><b>' + c[0] + '</b><p>' + c[1] + '</p></div>' +
       '<div class="when">Updated ' + new Date(d.at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' · ' + ago(d.at) + '</div></div>' +
       (/^https:\/\//.test(d.album || '') ? '<a class="album" href="' + esc(d.album) + '" target="_blank" rel="noopener noreferrer">📸 See the photos</a>' : '') +

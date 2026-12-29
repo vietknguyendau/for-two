@@ -58,6 +58,7 @@ test('family tracker: PIN to change, token to view, shows only stage and names',
   assert.equal((await call(track, { query: { t: 'x'.repeat(24) } })).status, 404);
   assert.equal((await call(track, { query: {} })).status, 404);
   assert.equal((await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 9 }, ip: '6.6.6.2' })).status, 400);
+  assert.equal((await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 1 }, ip: '6.6.6.2' })).status, 400);
   await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 3 }, ip: '6.6.6.2' });
   const seen = await call(track, { query: { t } });
   assert.equal(seen.status, 200); assert.deepEqual(Object.keys(seen.body).sort(), ['album', 'at', 'baby', 'mom', 'stage', 'updates']); assert.equal(seen.body.stage, 3);
