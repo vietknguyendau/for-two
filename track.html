@@ -56,15 +56,15 @@
 (function(){
   var token = (location.hash.match(/t=([A-Za-z0-9_-]+)/) || [])[1] || '';
   var app = document.getElementById('app'), last = -1, timer = null, photos = {};
-  var LABELS = ['Order placed','On the way','Baking','Quality check','Delivered!'];
-  var ICONS = ['📝','🚗','🏥','🤫','💙'];
+  var LABELS = ['Waiting','On the way','Baking','Quality check','Delivered!'];
+  var ICONS = ['⏳','🚗','🏥','🤫','💙'];
   function step(s){ return s <= 1 ? 0 : s - 1; }
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function copy(d){
     var m = esc(d.mom), b = esc(d.baby);
     return [
-      ['Any day now 👀', 'The order is in. We’ll start tracking as soon as things get going.'],
-      ['Any day now 👀', 'The order is in. We’ll start tracking as soon as things get going.'],
+      ['Waiting', 'No news yet. Updates will show up here when there’s something to share.'],
+      ['Waiting', 'No news yet. Updates will show up here when there’s something to share.'],
       ['Headed to the hospital 🚗', 'On the way. Next stop: settled in.'],
       ['Settled in and baking 🔥', m + ' is checked in and doing well. This part can take a while.'],
       ['Final quality check 🤫', 'Phones are down for the big moment. The next update is the big one.'],

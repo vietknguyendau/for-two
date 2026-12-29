@@ -94,7 +94,7 @@ try{
   const fam = await V.ctx.newPage(); await fam.goto(link); await fam.waitForTimeout(800);
   const famText = await fam.textContent('body');
   check('family tracker link shows the stage', famText.includes('Xander Tracker') && famText.includes('Settled in and baking'));
-  check('tracker never mentions labor starting', !famText.includes('in labor') && !famText.includes('Prep'));
+  check('tracker never mentions labor starting', !famText.includes('in labor') && !famText.includes('Prep') && !famText.includes('Order placed') && !famText.includes('Any day now'));
   check('no labor-started button in the app', await V.pg.evaluate("!document.querySelector('[data-trkset=\"1\"]')"));
   check('tracker page shows nothing private', !famText.includes('private note') && !famText.includes('Hep B'));
   await V.pg.evaluate("trk.on = true; tab='today'; render()");
