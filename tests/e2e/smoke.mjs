@@ -121,6 +121,13 @@ try{
   check('ready for visitors shows the health asks', (await fam.textContent('body')).includes('Ready for visitors') && (await fam.textContent('body')).includes('wear a mask'));
   await V.pg.evaluate("trackApi({action:'off'})"); await V.pg.waitForTimeout(300); await fam.reload(); await fam.waitForTimeout(800);
   check('turned-off link stops working', (await fam.textContent('body')).includes('isn’t active'));
+  // Contractions: add a missed one, edit one
+  await V.pg.click('nav [data-tab="body"]'); await V.pg.waitForTimeout(200);
+  const ctBefore = await V.pg.evaluate('state.meta.contractions.length');
+  await V.pg.click('[data-ctadd]'); await V.pg.fill('#ct-min', '1'); await V.pg.fill('#ct-sec', '10'); await V.pg.click('[data-ctsave="new"]');
+  check('missed contraction added with its length', await V.pg.evaluate(`state.meta.contractions.length === ${ctBefore} + 1 && state.meta.contractions.some(c => c.added && c.end - c.start === 70000)`));
+  await V.pg.click('[data-ctedit]'); await V.pg.fill('#ct-min', '0'); await V.pg.fill('#ct-sec', '45'); await V.pg.click('[data-ctsave]:not([data-ctsave="new"])');
+  check('contraction length edited', await V.pg.evaluate('state.meta.contractions.some(c => c.end && c.end - c.start === 45000)'));
   check('a local snapshot exists for today', await V.pg.evaluate("snapshots().length >= 1"));
   await V.pg.evaluate("sync.mode = 'offline'; updateSyncPill()");
   check('offline is shown honestly', /Offline/.test(await V.pg.textContent('#syncpill')));

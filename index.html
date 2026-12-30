@@ -391,6 +391,8 @@ nav button[aria-current="page"]{color:var(--violet)}
 
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 body.night-on{background:#000}
+.ct-form{display:block;padding:12px 0;border-bottom:1px solid var(--line)}
+.ct-row .linkish{margin-right:6px}
 .trk-row{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:6px}
 .trk-st{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;padding:4px 0;color:var(--muted)}
 .trk-st span{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--line);background:var(--bg);font-size:18px}
@@ -2516,6 +2518,17 @@ function ctStats(sess){
   const metLong = recent.length >= 3 && avgDur >= 55*1000;
   return {count:recent.length, avgInt, avgDur, rule, matches, spanMs, metApart, metLong, metHour: !!coversHour};
 }
+let ctEdit = null; // contraction id being edited, or 'new' for a missed one
+function localInput(ts){ const d = new Date(ts - new Date(ts).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); }
+function ctForm(c){
+  const start = c ? c.start : Date.now() - 5 * 60000, len = c && c.end ? Math.round((c.end - c.start) / 1000) : (c ? 0 : 60);
+  return `<li class="ct-form"><div class="grid2">
+      <div><label class="lbl" for="ct-start">Started at</label><input id="ct-start" type="datetime-local" value="${localInput(start)}" max="${localInput(Date.now())}"></div>
+      <div><label class="lbl">Lasted</label><div class="row" style="gap:6px;align-items:center"><input id="ct-min" type="number" min="0" max="10" inputmode="numeric" value="${Math.floor(len / 60)}" aria-label="Minutes" style="width:64px"><span class="small">min</span><input id="ct-sec" type="number" min="0" max="59" inputmode="numeric" value="${len % 60}" aria-label="Seconds" style="width:64px"><span class="small">sec</span></div></div>
+    </div>
+    ${c && !c.end ? `<p class="small muted">Leave the length at 0 to keep it running.</p>` : ''}
+    <div class="row mt"><button class="btn ghost" data-ctcancel="1" type="button">Cancel</button><button class="btn" data-ctsave="${c ? c.id : 'new'}" type="button">Save</button></div></li>`;
+}
 function fmtMin(ms){ const m = ms/60000; return m < 1 ? `${Math.round(ms/1000)} sec` : `${m < 10 ? m.toFixed(1) : Math.round(m)} min`; }
 function viewContractions(){
   const sess = ctSession(), run = sess.find(c => !c.end), last = sess[sess.length-1];
@@ -2524,10 +2537,11 @@ function viewContractions(){
 
   const rows = [...sess].reverse().map((c, idx, arr) => {
     const n = sess.length - idx, prev = sess[sess.length - idx - 2];
+    if(ctEdit === c.id) return ctForm(c);
     return `<li class="ct-row"><span class="when"><b>#${n}</b>${fmtClock(c.start)}</span>
       <span class="what">${c.end ? `Lasted ${fmtDur(c.end - c.start)}` : 'In progress'}
         <span>${prev ? `${fmtDur(c.start - prev.start)} after the last one started` : 'First of this session'}</span></span>
-      <button class="x" data-ctdel="${c.id}" aria-label="Delete contraction ${n}">×</button></li>`;
+      <button class="linkish" data-ctedit="${c.id}" type="button" aria-label="Edit contraction ${n}">Edit</button><button class="x" data-ctdel="${c.id}" aria-label="Delete contraction ${n}">×</button></li>`;
   }).join('');
 
   const ruleSwitch = `<div class="seg-ctl tight" role="group" aria-label="Which rule your OB gave you" style="width:100%">
@@ -2569,6 +2583,7 @@ function viewContractions(){
               : `<p class="small muted">Add the labor and delivery phone number in More to get a one-tap call button here.</p>`}
       <p class="small muted">Call right away, whatever the timing, if your water breaks, there’s bleeding, the baby is moving less, or the pain is constant and severe.</p>
     </div>
+    ${ctEdit === 'new' ? `<p class="sub">Add a missed contraction</p><ul class="list">${ctForm(null)}</ul>` : `<button class="btn ghost mt" data-ctadd="1" type="button" style="width:100%">+ Add one I missed</button>`}
     ${sess.length ? `<p class="sub">${active ? 'This session' : `Last session, ${new Date(sess[0].start).toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric'})}`}</p>
       <ul class="list">${rows}</ul>
       <button class="btn ghost mt" data-ctclear="1" type="button" style="width:100%">Clear contraction history</button>` : ''}`;
@@ -3875,6 +3890,25 @@ $('#app').addEventListener('click', async e => {
     careEdit = null; touchDay(k); render(); toast('Updated'); return;
   }
   if(ds.ctrule){ S().callRule = Number(ds.ctrule); touchMeta(); render(); toast(`Watching for ${ds.ctrule}-1-1`); return; }
+  if(ds.ctedit){ ctEdit = ds.ctedit; render(); document.getElementById('ct-start')?.scrollIntoView({block:'center'}); return; }
+  if(ds.ctadd){ ctEdit = 'new'; render(); document.getElementById('ct-start')?.scrollIntoView({block:'center'}); return; }
+  if(ds.ctcancel){ ctEdit = null; render(); return; }
+  if(ds.ctsave){
+    const start = new Date(val('ct-start')).getTime(), len = (Number(val('ct-min')) || 0) * 60000 + (Number(val('ct-sec')) || 0) * 1000;
+    if(!start || isNaN(start)){ toast('Pick when it started'); return; }
+    if(start > Date.now() + 60000){ toast('That time is in the future'); return; }
+    if(len > 10 * 60000){ toast('Length looks too long. Check the minutes.'); return; }
+    const end = len ? Math.min(start + len, Date.now()) : null;
+    if(ds.ctsave === 'new'){
+      if(!len){ toast('Add how long it lasted'); return; }
+      state.meta.contractions.push({id: uid(), start, end, added: true});
+    } else {
+      const c = state.meta.contractions.find(x => x.id === ds.ctsave); if(!c){ ctEdit = null; render(); return; }
+      if(!len && c.end){ toast('Add how long it lasted'); return; }
+      c.start = start; c.end = len ? end : null;
+    }
+    ctEdit = null; touchMeta(); render(); toast('Contraction saved'); return;
+  }
   if(ds.ctdel){
     const i = state.meta.contractions.findIndex(c => c.id === ds.ctdel);
     if(i > -1){ const [g] = state.meta.contractions.splice(i,1); touchMeta(); render(); toast('Contraction removed', () => { state.meta.contractions.push(g); touchMeta(); }); }
