@@ -14,6 +14,18 @@ const PH = "ft:trackph";
 const MAX_UPDATES = 30, MAX_PHOTO = 350000;
 const PID = /^[a-z0-9]{6,24}$/;
 const SUBS = "ft:tracksubs", VAPID = "ft:vapid", MAX_SUBS = 200;
+const REACT = "ft:trackreact", EMOJI = ["💙", "❤️", "🙏", "🎉", "😍", "💪"], MAX_REACT = 5000;
+const DEV = /^[a-z0-9]{8,40}$/, TARGET = /^(s[0-9]|[a-z0-9]{6,24})$/;
+// Reactions live in their own hash, one field per (target, emoji, device), so family taps never overwrite the parents' posts.
+// Anonymous: only counts are kept and shown.
+async function reactions() {
+  const all = (await redis.hgetall(REACT)) || {}, out = {};
+  for (const f of Object.keys(all)) {
+    const [target, emoji] = f.split("|"); if (!target || !EMOJI.includes(emoji)) continue;
+    out[target] ||= {}; out[target][emoji] = (out[target][emoji] || 0) + 1;
+  }
+  return out;
+}
 
 // Alerts use standard Web Push (free, no third-party account). Keys are made once and kept in Redis.
 async function vapid() {
@@ -87,10 +99,29 @@ export default async function handler(req, res) {
         const data = await redis.hget(PH, ph);
         return data ? res.status(200).json({ data }) : res.status(404).json({ error: "Not found" });
       }
-      return res.status(200).json(publicView(cur));
+      return res.status(200).json({ ...publicView(cur), reactions: await reactions() });
     }
     if (req.method === "POST") {
       const pre = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
+      if (pre.action === "react") {
+        const cur = await load();
+        if (!okToken(cur, String(pre.t || ""))) return res.status(404).json({ error: "This tracker link isn’t active." });
+        const target = String(pre.target || ""), emoji = String(pre.emoji || ""), dev = String(pre.device || "");
+        if (!TARGET.test(target) || !EMOJI.includes(emoji) || !DEV.test(dev)) return res.status(400).json({ error: "Bad reaction" });
+        if (!target.startsWith("s") && !(cur.updates || []).some(u => u.id === target)) return res.status(404).json({ error: "Update not found" });
+        const ip = (req.headers && (req.headers["x-forwarded-for"] || "").split(",")[0].trim()) || "x";
+        const rk = `ft:react:ip:${createHash("sha256").update(ip).digest("hex").slice(0, 16)}`;
+        const n = await redis.incr(rk); if (n === 1) await redis.expire(rk, 600);
+        if (n > 200) return res.status(429).json({ error: "Slow down a little 💙" });
+        const field = `${target}|${emoji}|${createHash("sha256").update(dev).digest("hex").slice(0, 16)}`;
+        if (pre.on === false) await redis.hdel(REACT, field);
+        else {
+          const all = (await redis.hgetall(REACT)) || {};
+          if (Object.keys(all).length >= MAX_REACT) return res.status(429).json({ error: "Too many reactions" });
+          await redis.hset(REACT, { [field]: "1" });
+        }
+        return res.status(200).json({ reactions: await reactions() });
+      }
       if (pre.action === "subscribe" || pre.action === "unsubscribe") {
         const cur = await load();
         if (!okToken(cur, String(pre.t || ""))) return res.status(404).json({ error: "This tracker link isn’t active." });
@@ -105,10 +136,10 @@ export default async function handler(req, res) {
       if (denied) return res.status(denied.status).json({ error: denied.error, code: denied.code });
       const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
       let cur = await load();
-      if (body.action === "get") return res.status(200).json(cur && cur.on ? { on: true, token: cur.token, alerts: await subCount(), ...publicView(cur) } : { on: false });
-      if (body.action === "off") { await redis.del(KEY, PH, SUBS); return res.status(200).json({ on: false }); }
+      if (body.action === "get") return res.status(200).json(cur && cur.on ? { on: true, token: cur.token, alerts: await subCount(), reactions: await reactions(), ...publicView(cur) } : { on: false });
+      if (body.action === "off") { await redis.del(KEY, PH, SUBS, REACT); return res.status(200).json({ on: false }); }
       if (body.action === "new") {
-        await redis.del(PH, SUBS);
+        await redis.del(PH, SUBS, REACT);
         cur = { v: 2, on: true, updates: [], album: "", token: randomBytes(18).toString("base64url"), stage: 0, at: Date.now(), mom: clean(body.mom, 30) || "Mom", baby: clean(body.baby, 30) || "Baby" };
         await redis.set(KEY, JSON.stringify(cur));
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });
@@ -141,7 +172,11 @@ export default async function handler(req, res) {
       if (body.action === "delpost") {
         const id = String(body.id || "");
         const u = (cur.updates || []).find(x => x.id === id);
-        if (u) { if (u.photo) await redis.hdel(PH, id); cur.updates = cur.updates.filter(x => x.id !== id); await save(cur); }
+        if (u) {
+          if (u.photo) await redis.hdel(PH, id); cur.updates = cur.updates.filter(x => x.id !== id); await save(cur);
+          const all = (await redis.hgetall(REACT)) || {};
+          for (const f of Object.keys(all)) if (f.startsWith(id + "|")) await redis.hdel(REACT, f);
+        }
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });
       }
       if (body.action === "album") {

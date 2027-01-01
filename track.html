@@ -52,6 +52,11 @@
   .bell{display:block;width:100%;margin-top:14px;padding:14px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:700;font-size:16px;cursor:pointer}
   .bell.on{border-color:#5be38b;color:#bff5d2}
   .bell-help{font-size:13px;color:var(--muted);text-align:center;margin-top:8px;line-height:1.45}
+  .reacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+  .status + .reacts{justify-content:center}
+  .rx{border:1px solid var(--line);background:#191534;color:var(--ink);border-radius:999px;padding:6px 10px;font:inherit;font-size:15px;line-height:1;cursor:pointer;min-height:36px}
+  .rx b{font-size:13px;margin-left:4px;color:var(--muted);font-weight:700}
+  .rx.on{border-color:var(--glow);background:#3a2f12}.rx.on b{color:var(--glow)}
   canvas{position:fixed;inset:0;pointer-events:none;z-index:5}
   @media (max-width:400px){.dot{width:36px;height:36px;font-size:16px}.track{top:15px}.st span{font-size:9.5px}}
   @media (prefers-reduced-motion:reduce){.st.now .dot{animation:none}.track i{transition:none}}
@@ -63,7 +68,24 @@
 <script>
 (function(){
   var token = (location.hash.match(/t=([A-Za-z0-9_-]+)/) || [])[1] || '';
-  var app = document.getElementById('app'), last = -1, timer = null, photos = {}, seenAt = 0;
+  var app = document.getElementById('app'), last = -1, timer = null, photos = {}, seenAt = 0, lastData = null;
+  var EMOJI = ['💙','❤️','🙏','🎉','😍','💪'];
+  function ls(k, v){ try{ if(v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); }catch(e){ return null; } }
+  var device = ls('trk-dev'); if(!device){ device = Array.from(crypto.getRandomValues(new Uint8Array(12)), function(b){ return (b % 36).toString(36); }).join(''); ls('trk-dev', device); }
+  var mine = {}; try{ mine = JSON.parse(ls('trk-mine') || '{}') || {}; }catch(e){}
+  function reactRow(target, counts){
+    counts = counts || {};
+    return '<div class="reacts">' + EMOJI.map(function(e){ var n = counts[e] || 0, on = !!mine[target + '|' + e];
+      return '<button class="rx' + (on ? ' on' : '') + '" data-react="' + target + '|' + e + '" type="button" aria-pressed="' + on + '" aria-label="React ' + e + '">' + e + (n ? '<b>' + n + '</b>' : '') + '</button>'; }).join('') + '</div>';
+  }
+  function react(key){
+    var parts = key.split('|'), target = parts[0], emoji = parts[1], on = !mine[key];
+    if(on) mine[key] = 1; else delete mine[key]; ls('trk-mine', JSON.stringify(mine));
+    if(lastData){ lastData.reactions = lastData.reactions || {}; var r = lastData.reactions[target] = lastData.reactions[target] || {}; r[emoji] = Math.max(0, (r[emoji] || 0) + (on ? 1 : -1)); render(lastData); }
+    if(on && navigator.vibrate) navigator.vibrate(15);
+    fetch('/api/track', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({action:'react', t: token, target: target, emoji: emoji, device: device, on: on})})
+      .then(function(r){ return r.ok ? r.json() : null; }).then(function(d){ if(d && lastData){ lastData.reactions = d.reactions; render(lastData); } }).catch(function(){});
+  }
   if(token){ document.getElementById('mf').setAttribute('href', '/api/track?manifest=' + encodeURIComponent(token)); }
   var standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -96,6 +118,7 @@
     }).catch(function(){}).then(function(){ alertOn = false; try{ localStorage.removeItem('trk-alerts'); }catch(e){} setBell(); });
   }
   document.addEventListener('click', function(e){
+    var rx = e.target.closest('[data-react]'); if(rx){ react(rx.getAttribute('data-react')); return; }
     var b = e.target.closest('[data-bell]'); if(!b) return;
     var k = b.getAttribute('data-bell');
     if(k === 'ios'){ var h = document.getElementById('bell-help'); if(h) h.hidden = false; return; }
@@ -124,6 +147,7 @@
     var h = Math.floor(m / 60); return h + ' hr' + (h > 1 ? 's' : '') + (m % 60 ? ' ' + (m % 60) + ' min' : '') + ' ago';
   }
   function render(d){
+    lastData = d;
     var c = copy(d), cur = step(d.stage), pct = cur / LAST * 100;
     var latest = Math.max(d.at || 0, ((d.updates || []).slice(-1)[0] || {}).at || 0);
     if(!seenAt || !document.hidden) seenAt = latest;
@@ -133,14 +157,14 @@
       '<h1>' + esc(d.baby) + ' Tracker™<small>Special delivery for the ' + 'family</small></h1>' +
       '<div class="card"><div class="steps"><div class="track"><i id="bar"></i></div>' +
       LABELS.map(function(l, i){ return '<div class="st ' + (i < cur ? 'done' : i === cur ? 'now' : '') + '"><div class="dot">' + (i < cur ? '✓' : ICONS[i]) + '</div><span>' + l + '</span></div>'; }).join('') +
-      '</div><div class="status"><b>' + c[0] + '</b><p>' + c[1] + '</p></div>' +
+      '</div><div class="status"><b>' + c[0] + '</b><p>' + c[1] + '</p></div>' + (d.stage > 0 ? reactRow('s' + d.stage, (d.reactions || {})['s' + d.stage]) : '') +
       '<div class="when">Updated ' + new Date(d.at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' · ' + ago(d.at) + '</div></div>' +
       '<div id="bellbox">' + bellHTML() + '</div>' +
       (/^https:\/\//.test(d.album || '') ? '<a class="album" href="' + esc(d.album) + '" target="_blank" rel="noopener noreferrer">📸 See the photos</a>' : '') +
       ((d.updates || []).length ? '<div class="feed"><h2>Updates</h2>' + d.updates.slice().reverse().map(function(u, i){
         var when = new Date(u.at);
         return '<div class="post' + (i === 0 && Date.now() - u.at < 3600000 ? ' new' : '') + '"><time>' + when.toLocaleDateString([], {weekday:'short'}) + ' ' + when.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' · ' + ago(u.at) + '</time>' +
-          (u.text ? '<p>' + esc(u.text) + '</p>' : '') + (u.photo ? '<img data-ph="' + esc(u.id) + '" alt="Photo update"' + (photos[u.id] ? ' src="' + photos[u.id] + '"' : '') + '>' : '') + '</div>';
+          (u.text ? '<p>' + esc(u.text) + '</p>' : '') + (u.photo ? '<img data-ph="' + esc(u.id) + '" alt="Photo update"' + (photos[u.id] ? ' src="' + photos[u.id] + '"' : '') + '>' : '') + reactRow(u.id, (d.reactions || {})[u.id]) + '</div>';
       }).join('') + '</div>' : '') +
       '<p class="rules"><b>Please keep this link and every update to yourselves.</b><br>No calls or texts for now. Updates will show up here and in the family group chat.<br>No posting until they share the news first. 💜</p>';
     requestAnimationFrame(function(){ var b = document.getElementById('bar'); if(b) b.style.width = pct + '%'; });

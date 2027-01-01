@@ -61,7 +61,7 @@ test('family tracker: PIN to change, token to view, shows only stage and names',
   assert.equal((await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 7 }, ip: '6.6.6.2' })).status, 400);
   await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 3 }, ip: '6.6.6.2' });
   const seen = await call(track, { query: { t } });
-  assert.equal(seen.status, 200); assert.deepEqual(Object.keys(seen.body).sort(), ['album', 'at', 'baby', 'mom', 'stage', 'updates']); assert.equal(seen.body.stage, 3);
+  assert.equal(seen.status, 200); assert.deepEqual(Object.keys(seen.body).sort(), ['album', 'at', 'baby', 'mom', 'reactions', 'stage', 'updates']); assert.equal(seen.body.stage, 3);
   assert.equal((await call(track, { method: 'POST', pin: '', body: { action: 'stage', stage: 5 }, ip: '6.6.6.3' })).status, 401);
   const posted = await call(track, { method: 'POST', pin: PIN, body: { action: 'post', text: 'All good <b>here</b>', photo: 'data:image/jpeg;base64,AAAA' }, ip: '6.6.6.2' });
   const up = posted.body.updates[0]; assert.equal(up.text, 'All good bhere/b'); assert.equal(up.photo, true);
@@ -115,4 +115,29 @@ test('tracker posts keep up to 1000 characters', async () => {
   const r = await call(track, { method: 'POST', pin: PIN, body: { action: 'post', text: long }, ip: '8.8.8.1' });
   assert.equal(r.body.updates.slice(-1)[0].text.length, 1000);
   await call(track, { method: 'POST', pin: PIN, body: { action: 'off' }, ip: '8.8.8.1' });
+});
+
+test('tracker reactions: token needed, one per device, anonymous', async () => {
+  const made = await call(track, { method: 'POST', pin: PIN, body: { action: 'new', mom: 'C', baby: 'X' }, ip: '9.9.9.1' });
+  const t = made.body.token;
+  const post = (await call(track, { method: 'POST', pin: PIN, body: { action: 'post', text: 'He is here' }, ip: '9.9.9.1' })).body.updates[0].id;
+  const react = (b) => call(track, { method: 'POST', body: { action: 'react', t, ...b }, ip: '9.9.9.2' });
+  assert.equal((await call(track, { method: 'POST', body: { action: 'react', t: 'v'.repeat(24), target: post, emoji: '💙', device: 'devabc123' } })).status, 404);
+  assert.equal((await react({ target: post, emoji: '💩', device: 'devabc123' })).status, 400);
+  await react({ target: post, emoji: '💙', device: 'devabc123', name: 'Grandma' });
+  await react({ target: post, emoji: '💙', device: 'devabc123', name: 'Grandma' });
+  await react({ target: post, emoji: '💙', device: 'devxyz789', name: 'Aunt Kim' });
+  await react({ target: 's4', emoji: '🎉', device: 'devxyz789' });
+  const pub = await call(track, { query: { t } });
+  assert.equal(pub.body.reactions[post]['💙'], 2, 'same device counts once');
+  assert.ok(!JSON.stringify(pub.body).includes('Grandma'), 'names are never shown');
+  const mine = await call(track, { method: 'POST', pin: PIN, body: { action: 'get' }, ip: '9.9.9.1' });
+  assert.equal(mine.body.reactions[post]['💙'], 2);
+  assert.ok(!JSON.stringify(await db.hgetall('ft:trackreact')).includes('Grandma'), 'names are never stored');
+  await react({ target: post, emoji: '💙', device: 'devabc123', on: false });
+  assert.equal((await call(track, { query: { t } })).body.reactions[post]['💙'], 1);
+  await call(track, { method: 'POST', pin: PIN, body: { action: 'delpost', id: post }, ip: '9.9.9.1' });
+  assert.equal((await call(track, { query: { t } })).body.reactions[post], undefined);
+  await call(track, { method: 'POST', pin: PIN, body: { action: 'off' }, ip: '9.9.9.1' });
+  assert.equal(await db.hgetall('ft:trackreact'), null);
 });

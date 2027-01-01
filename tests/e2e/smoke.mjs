@@ -114,6 +114,10 @@ try{
   await V.pg.evaluate("trackApi({action:'album', url:'https://photos.app.goo.gl/example'})"); await V.pg.waitForTimeout(400);
   await fam.reload(); await fam.waitForTimeout(1200);
   check('family sees the posted update and album button', (await fam.textContent('body')).includes('6 cm and doing great') && (await fam.textContent('body')).includes('See the photos'));
+  await fam.click('.post [data-react$="|💙"]'); await fam.waitForTimeout(600);
+  check('family can react to an update', (await fam.textContent('.post .reacts')).includes('1'));
+  await V.pg.evaluate("trkAt = 0; trackApi({action:'get'}).then(() => render())"); await V.pg.waitForTimeout(500);
+  check('parents see the reaction count', await V.pg.evaluate("Object.values(trk.reactions || {}).some(r => r['💙'] === 1)"));
   check('update photo loads for family', await fam.evaluate("!!document.querySelector('img[data-ph]') && (document.querySelector('img[data-ph]').getAttribute('src') || '').startsWith('data:image/')"));
   await V.pg.evaluate('trackSet(4, true)'); await fam.reload(); await fam.waitForTimeout(800);
   check('tracker shows he’s here', (await fam.textContent('body')).includes('Xander is here'));

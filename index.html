@@ -391,6 +391,7 @@ nav button[aria-current="page"]{color:var(--violet)}
 
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 body.night-on{background:#000}
+.trk-rx{display:block;font-size:13px;margin-top:4px;color:var(--ink)}
 .ct-sess{display:block!important;padding:0!important}
 .ct-sess-h{display:flex;width:100%;align-items:center;gap:10px;background:none;border:0;color:inherit;text-align:left;padding:14px 16px;font:inherit}
 .ct-sess-h .what{flex:1}
@@ -2454,13 +2455,18 @@ const TRK_STAGES = [['Waiting','⏳'],['Heading in','🚗'],['Triage','🩺'],['
 const TRK_SHOWN = [0, 1, 2, 3, 4, 5, 6];
 const TRK_FROM_TEXT = {leaving:1, quiet:3, born:4};
 let trkPhoto = null, trkDraft = '';
+function trkReacts(target){
+  const r = (trk.reactions || {})[target]; if(!r) return '';
+  const parts = Object.entries(r).filter(([, n]) => n > 0).map(([e, n]) => `${e} ${n}`);
+  return parts.length ? `<span class="trk-rx">${parts.join('  ')}</span>` : '';
+}
 let trk = (() => { try{ return JSON.parse(lsGet('for-two-track') || 'null') || {on:false}; }catch(e){ return {on:false}; } })(), trkAt = 0, trkBusy = false;
 function trackUrl(){ return trk.on && trk.token ? `${location.origin}/track.html#t=${trk.token}` : ''; }
 async function trackApi(body){
   const r = await fetch('/api/track', {method:'POST', headers:{'content-type':'application/json', 'x-app-pin':pin}, body:JSON.stringify(body)});
   const d = await r.json().catch(() => ({}));
   if(!r.ok) throw new Error(d.error || 'Tracker unavailable');
-  trk = d.on ? {on:true, token:d.token, stage:d.stage, at:d.at, updates:d.updates || [], album:d.album || '', alerts: d.alerts ?? trk.alerts ?? 0} : {on:false}; trkAt = Date.now();
+  trk = d.on ? {on:true, token:d.token, stage:d.stage, at:d.at, updates:d.updates || [], album:d.album || '', alerts: d.alerts ?? trk.alerts ?? 0, reactions: d.reactions || trk.reactions || {}} : {on:false}; trkAt = Date.now();
   lsSet('for-two-track', JSON.stringify(trk)); return trk;
 }
 function trackRefresh(){
@@ -2484,11 +2490,12 @@ function trackerCard(){
   return `<div class="card mt" id="tracker"><div class="top"><h3>🍕 Family tracker</h3><span class="small muted">Live · ${TRK_STAGES[s][0]}</span></div>
     ${trk.alerts ? `<p class="small muted">🔔 ${trk.alerts} ${trk.alerts === 1 ? 'phone gets' : 'phones get'} alerts when you post or move it.</p>` : `<p class="small muted">Family can tap “Get alerts” on the page to get a notification when you post or move it.</p>`}
     <div class="trk-row" style="grid-template-columns:repeat(7,1fr)">${TRK_SHOWN.map(n => { const [t, i] = TRK_STAGES[n]; return `<button class="trk-st ${n < s ? 'done' : n === s ? 'now' : ''}" data-trkset="${n}" type="button" aria-pressed="${n === s}"><span>${n < s ? '✓' : i}</span><small>${t}</small></button>`; }).join('')}</div>
+    ${s > 0 && trkReacts('s' + s) ? `<p class="small mt">${trkReacts('s' + s)}</p>` : ''}
     <p class="small muted mt">Updated ${trk.at ? fmtClock(trk.at) : ''}. Sending a family update text moves it forward too.</p>
     <div class="lbl mt">Post an update for family</div>
     <textarea id="trk-text" rows="4" maxlength="1000" placeholder="e.g. 6 cm and doing great 💪">${esc(trkDraft)}</textarea>
     <div class="row mt"><label class="btn ghost" style="cursor:pointer;flex:1">${trkPhoto ? '✓ Photo added' : '📷 Add photo'}<input type="file" accept="image/*" data-trkphoto="1" hidden></label>${trkPhoto ? `<button class="btn ghost" data-trkphotox="1" type="button">Remove photo</button>` : ''}<button class="btn" data-trkpost="1" type="button" style="flex:1">Post</button></div>
-    ${(trk.updates || []).length ? `<ul class="list mt">${trk.updates.slice().reverse().slice(0, 6).map(u => `<li><span class="what">${u.text ? esc(u.text) : 'Photo'}<span>${fmtClock(u.at)}${u.photo ? ' · 📷 photo' : ''}</span></span><button class="x" data-trkdel="${esc(u.id)}" aria-label="Delete update">×</button></li>`).join('')}</ul>` : ''}
+    ${(trk.updates || []).length ? `<ul class="list mt">${trk.updates.slice().reverse().slice(0, 6).map(u => `<li><span class="what">${u.text ? esc(u.text) : 'Photo'}<span>${fmtClock(u.at)}${u.photo ? ' · 📷 photo' : ''}</span>${trkReacts(u.id)}</span><button class="x" data-trkdel="${esc(u.id)}" aria-label="Delete update">×</button></li>`).join('')}</ul>` : ''}
     <div class="lbl mt">Photo album link (optional)</div>
     <div class="row"><input id="trk-album" type="url" inputmode="url" placeholder="Paste a Google Photos shared album link" value="${esc(trk.album || '')}"><button class="btn ghost" data-trkalbum="1" type="button">Save</button></div>
     <p class="small muted">Anyone with the tracker link can see posts, photos and the album, so share it only in the family chat.</p>
