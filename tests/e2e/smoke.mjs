@@ -128,6 +128,18 @@ try{
   check('missed contraction added with its length', await V.pg.evaluate(`state.meta.contractions.length === ${ctBefore} + 1 && state.meta.contractions.some(c => c.added && c.end - c.start === 70000)`));
   await V.pg.click('[data-ctedit]'); await V.pg.fill('#ct-min', '0'); await V.pg.fill('#ct-sec', '45'); await V.pg.click('[data-ctsave]:not([data-ctsave="new"])');
   check('contraction length edited', await V.pg.evaluate('state.meta.contractions.some(c => c.end && c.end - c.start === 45000)'));
+  // Contraction sessions
+  await V.pg.evaluate("const n = Date.now(); state.meta.contractions = [{id:'s1a', start:n-900000, end:n-840000}, {id:'s1b', start:n-600000, end:n-540000}]; state.meta.ctBreaks = []; touchMeta(); tab='body'; render()");
+  await V.pg.click('[data-ctend]'); await V.pg.waitForTimeout(150);
+  check('ended session moves to past sessions', await V.pg.evaluate("!ctActive() && ctSessions().length === 1") && (await V.pg.textContent('#app')).includes('Past sessions'));
+  await V.pg.click('#ct-btn'); await V.pg.waitForTimeout(100); await V.pg.click('#ct-btn');
+  check('next tap starts a new session and keeps the old one', await V.pg.evaluate("ctSessions().length === 2 && ctSession().length === 1 && ctActive()"));
+  await V.pg.click('[data-ctopen="s1a"]'); await V.pg.fill('#ct-note', 'Sent home from triage'); await V.pg.press('#ct-note', 'Tab'); await V.pg.waitForTimeout(1500);
+  await C.pg.evaluate('pull()'); await C.pg.waitForTimeout(800);
+  check('session note and split sync to the other phone', await C.pg.evaluate("(state.meta.ctNotes || {}).s1a === 'Sent home from triage' && ctSessions().length === 2"));
+  await V.pg.evaluate("window.confirm = () => true; ctOpen='s1a'; render()");
+  await V.pg.click('[data-ctsessdel="s1a"]', {timeout: 5000}); await V.pg.waitForTimeout(150);
+  check('a past session can be deleted', await V.pg.evaluate("ctSessions().length === 1 && !state.meta.contractions.some(c => c.id === 's1a')"));
   check('a local snapshot exists for today', await V.pg.evaluate("snapshots().length >= 1"));
   await V.pg.evaluate("sync.mode = 'offline'; updateSyncPill()");
   check('offline is shown honestly', /Offline/.test(await V.pg.textContent('#syncpill')));

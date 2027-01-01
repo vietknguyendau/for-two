@@ -391,6 +391,10 @@ nav button[aria-current="page"]{color:var(--violet)}
 
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 body.night-on{background:#000}
+.ct-sess{display:block!important;padding:0!important}
+.ct-sess-h{display:flex;width:100%;align-items:center;gap:10px;background:none;border:0;color:inherit;text-align:left;padding:14px 16px;font:inherit}
+.ct-sess-h .what{flex:1}
+.ct-sess-b{padding:0 16px 14px}
 .list li.ct-form,.ct-form{display:block!important;padding:16px}
 .ct-form input{box-sizing:border-box}
 .ct-len{display:flex;align-items:center;gap:8px;margin-top:4px}
@@ -625,7 +629,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function freshMeta(){
   return {
     settings:{name:'Christina', dueDate:'', heightIn:'', preWeight:'', baseCal:2000, calOverride:'', ldPhone:'', callRule:5},
-    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, famSent:{}, requests:[], caregiver:null, visitors:[], dogs:{}, momShare:null, admin:{}, records:[], memories:[], fund:null, updatedAt:0
+    tasks:clone(DEFAULT_TASKS), favorites:[], weights:[], appts:[], questions:[], kicks:[], kickSession:null, msDone:{}, msCustom:[], classNotes:[], contractions:[], hospital:{done:{}, custom:[], prefs:{}, prefNotes:'', info:{}}, grow:{done:{}, custom:[]}, babyGrowth:[], stash:{base:0, since:0}, pumpSession:null, labor:null, famSent:{}, requests:[], caregiver:null, visitors:[], dogs:{}, momShare:null, admin:{}, records:[], memories:[], fund:null, ctBreaks:[], ctNotes:{}, updatedAt:0
   };
 }
 function normalizeMeta(m){
@@ -2496,16 +2500,48 @@ function trackerCard(){
    Contractions (interval = start of one to start of the next)
 ================================================================== */
 const HOUR = 3600*1000;
-function ctSession(){
-  const list = [...state.meta.contractions].sort((a,b) => a.start - b.start);
-  if(!list.length) return [];
-  let i = list.length - 1;
-  while(i > 0 && list[i].start - list[i-1].start < 2*HOUR) i--;
-  return list.slice(i);
+// A session is a run of contractions. A new one starts after a 2-hour gap, or when someone taps "End session".
+function ctBreaks(){ return (state.meta.ctBreaks || []).map(Number).filter(Boolean); }
+function ctSessions(){
+  const list = [...state.meta.contractions].sort((a,b) => a.start - b.start), br = ctBreaks(), out = [];
+  list.forEach((c, i) => {
+    const prev = list[i-1];
+    const split = !prev || c.start - prev.start >= 2*HOUR || br.some(b => b > prev.start && b <= c.start);
+    if(split) out.push([c]); else out[out.length-1].push(c);
+  });
+  return out;
 }
+function ctSession(){ const all = ctSessions(); return all[all.length-1] || []; }
+function ctEnded(sess){ const last = sess[sess.length-1]; return !!last && ctBreaks().some(b => b > last.start); }
 function ctActive(sess = ctSession()){
   const last = sess[sess.length-1];
-  return !!last && (!last.end || Date.now() - last.start < 2*HOUR);
+  return !!last && !ctEnded(sess) && (!last.end || Date.now() - last.start < 2*HOUR);
+}
+function ctSummary(sess){
+  const done = sess.filter(c => c.end), ints = [];
+  for(let i = 1; i < sess.length; i++) ints.push(sess[i].start - sess[i-1].start);
+  const avg = a => a.length ? a.reduce((x,y) => x+y, 0) / a.length : 0;
+  const last = sess[sess.length-1];
+  return {count: sess.length, avgInt: avg(ints), avgDur: avg(done.map(c => c.end - c.start)), span: last ? (last.end || last.start) - sess[0].start : 0};
+}
+let ctOpen = null;
+function ctNoteKey(sess){ return sess[0] ? sess[0].id : ''; }
+function pastSessionsHTML(){
+  const all = ctSessions(), cur = ctSession(), curActive = ctActive(cur);
+  const past = (curActive ? all.slice(0, -1) : all).slice().reverse();
+  if(!past.length) return '';
+  return `<p class="sub">Past sessions</p><ul class="list ct-past">${past.map(sess => {
+    const k = ctNoteKey(sess), sm = ctSummary(sess), open = ctOpen === k, note = (state.meta.ctNotes || {})[k] || '';
+    const d = new Date(sess[0].start);
+    return `<li class="ct-sess ${open ? 'open' : ''}"><button class="ct-sess-h" data-ctopen="${esc(k)}" type="button" aria-expanded="${open}">
+        <span class="what">${d.toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric'})} · ${fmtClock(sess[0].start)}
+          <span>${sm.count} contraction${sm.count === 1 ? '' : 's'} over ${fmtDur(sm.span)}${sm.avgInt ? ` · ${fmtMin(sm.avgInt)} apart` : ''}${sm.avgDur ? ` · ${fmtMin(sm.avgDur)} long` : ''}${note ? ` · ${esc(note)}` : ''}</span></span><span aria-hidden="true">${open ? '▾' : '▸'}</span></button>
+      ${open ? `<div class="ct-sess-b">
+        <label class="lbl" for="ct-note">Note</label><input id="ct-note" type="text" data-ctnote="${esc(k)}" value="${esc(note)}" placeholder="e.g. Went to triage, sent home">
+        <ul class="list mt">${sess.slice().reverse().map((c, i) => { const n = sess.length - i, prev = sess[sess.length - i - 2];
+          return ctEdit === c.id ? ctForm(c) : `<li class="ct-row"><span class="when"><b>#${n}</b>${fmtClock(c.start)}</span><span class="what">${c.end ? `Lasted ${fmtDur(c.end - c.start)}` : 'No end time'}<span>${prev ? `${fmtDur(c.start - prev.start)} after the last one started` : 'First of this session'}</span></span><button class="linkish" data-ctedit="${c.id}" type="button">Edit</button><button class="x" data-ctdel="${c.id}" aria-label="Delete contraction ${n}">×</button></li>`; }).join('')}</ul>
+        <button class="linkish mt" data-ctsessdel="${esc(k)}" type="button">Delete this session</button></div>` : ''}</li>`;
+  }).join('')}</ul>`;
 }
 function ctStats(sess){
   const now = Date.now();
@@ -2589,9 +2625,10 @@ function viewContractions(){
       <p class="small muted">Call right away, whatever the timing, if your water breaks, there’s bleeding, the baby is moving less, or the pain is constant and severe.</p>
     </div>
     ${ctEdit === 'new' ? `<p class="sub">Add a missed contraction</p><ul class="list">${ctForm(null)}</ul>` : `<button class="btn ghost mt" data-ctadd="1" type="button" style="width:100%">+ Add one I missed</button>`}
-    ${sess.length ? `<p class="sub">${active ? 'This session' : `Last session, ${new Date(sess[0].start).toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric'})}`}</p>
+    ${active ? `<p class="sub">This session</p>
       <ul class="list">${rows}</ul>
-      <button class="btn ghost mt" data-ctclear="1" type="button" style="width:100%">Clear contraction history</button>` : ''}`;
+      ${run ? '' : `<button class="btn ghost mt" data-ctend="1" type="button" style="width:100%">End this session</button>`}` : ''}
+    ${pastSessionsHTML()}`;
 }
 
 /* ==================================================================
@@ -3919,6 +3956,15 @@ $('#app').addEventListener('click', async e => {
     if(i > -1){ const [g] = state.meta.contractions.splice(i,1); touchMeta(); render(); toast('Contraction removed', () => { state.meta.contractions.push(g); touchMeta(); }); }
     return;
   }
+  if(ds.ctend){ state.meta.ctBreaks = [...ctBreaks(), Date.now()].slice(-200); touchMeta(); render(); toast('Session saved. The next tap starts a new one.'); return; }
+  if(ds.ctopen){ ctOpen = ctOpen === ds.ctopen ? null : ds.ctopen; ctEdit = null; render(); return; }
+  if(ds.ctsessdel){
+    const sess = ctSessions().find(x => ctNoteKey(x) === ds.ctsessdel); if(!sess) return;
+    if(!confirm(`Delete this session (${sess.length} contractions) from both phones?`)) return;
+    const ids = new Set(sess.map(c => c.id)), saved = state.meta.contractions.filter(c => ids.has(c.id));
+    state.meta.contractions = state.meta.contractions.filter(c => !ids.has(c.id)); ctOpen = null; touchMeta(); render();
+    toast('Session deleted', () => { state.meta.contractions.push(...saved); touchMeta(); }); return;
+  }
   if(ds.ctclear){ if(confirm('Clear all timed contractions from every phone?')){ state.meta.contractions = []; touchMeta(); render(); } return; }
   if(ds.msalllate){
     const late = (milestones() || []).filter(m => m.status === 'late'), tk = todayKey();
@@ -3970,7 +4016,7 @@ $('#app').addEventListener('click', async e => {
       else {
         if(!ctActive(sess)) state.meta.contractions = state.meta.contractions.filter(c => c.end);   // drop any stray unfinished one
         state.meta.contractions.push({id:uid(), start:Date.now(), end:null});
-        state.meta.contractions = state.meta.contractions.slice(-300);
+        state.meta.contractions = state.meta.contractions.slice(-3000);
       }
       if(navigator.vibrate) navigator.vibrate(run ? [20,60,20] : 30);
       touchMeta(); render(); return;
@@ -4128,6 +4174,7 @@ $('#app').addEventListener('change', async e => {
     catch(err){ toast('Couldn’t use that photo. Try another.'); }
     return;
   }
+  if(ds.ctnote){ state.meta.ctNotes ||= {}; state.meta.ctNotes[ds.ctnote] = el.value.trim().slice(0, 120); touchMeta(); return; }
   if(ds.dogprep){ state.meta.dogs ||= {}; state.meta.dogs.done ||= {}; state.meta.dogs.done[ds.dogprep] = el.checked; touchMeta(); render(); document.getElementById('dogs')?.scrollIntoView({block:'center'}); return; }
   if(ds.dog){ state.meta.dogs ||= {}; state.meta.dogs[ds.dog] = el.value.trim(); touchMeta(); return; }
   if(ds.vstatus){ const v = (state.meta.visitors || []).find(x => x.id === ds.vstatus); if(v){ v.status = el.value; touchMeta(); render(); } return; }
