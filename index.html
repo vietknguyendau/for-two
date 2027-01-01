@@ -2486,7 +2486,7 @@ function trackerCard(){
     <div class="trk-row" style="grid-template-columns:repeat(7,1fr)">${TRK_SHOWN.map(n => { const [t, i] = TRK_STAGES[n]; return `<button class="trk-st ${n < s ? 'done' : n === s ? 'now' : ''}" data-trkset="${n}" type="button" aria-pressed="${n === s}"><span>${n < s ? '✓' : i}</span><small>${t}</small></button>`; }).join('')}</div>
     <p class="small muted mt">Updated ${trk.at ? fmtClock(trk.at) : ''}. Sending a family update text moves it forward too.</p>
     <div class="lbl mt">Post an update for family</div>
-    <textarea id="trk-text" rows="2" maxlength="400" placeholder="e.g. 6 cm and doing great 💪">${esc(trkDraft)}</textarea>
+    <textarea id="trk-text" rows="4" maxlength="1000" placeholder="e.g. 6 cm and doing great 💪">${esc(trkDraft)}</textarea>
     <div class="row mt"><label class="btn ghost" style="cursor:pointer;flex:1">${trkPhoto ? '✓ Photo added' : '📷 Add photo'}<input type="file" accept="image/*" data-trkphoto="1" hidden></label>${trkPhoto ? `<button class="btn ghost" data-trkphotox="1" type="button">Remove photo</button>` : ''}<button class="btn" data-trkpost="1" type="button" style="flex:1">Post</button></div>
     ${(trk.updates || []).length ? `<ul class="list mt">${trk.updates.slice().reverse().slice(0, 6).map(u => `<li><span class="what">${u.text ? esc(u.text) : 'Photo'}<span>${fmtClock(u.at)}${u.photo ? ' · 📷 photo' : ''}</span></span><button class="x" data-trkdel="${esc(u.id)}" aria-label="Delete update">×</button></li>`).join('')}</ul>` : ''}
     <div class="lbl mt">Photo album link (optional)</div>

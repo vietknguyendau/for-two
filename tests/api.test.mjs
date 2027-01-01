@@ -108,3 +108,11 @@ test('tracker alerts: token to subscribe, generic message, dead devices removed'
   assert.equal(await db.hgetall('ft:tracksubs'), null);
   delete globalThis.__FT_PUSH__;
 });
+
+test('tracker posts keep up to 1000 characters', async () => {
+  const made = await call(track, { method: 'POST', pin: PIN, body: { action: 'new', mom: 'C', baby: 'X' }, ip: '8.8.8.1' });
+  const long = 'a'.repeat(1200);
+  const r = await call(track, { method: 'POST', pin: PIN, body: { action: 'post', text: long }, ip: '8.8.8.1' });
+  assert.equal(r.body.updates.slice(-1)[0].text.length, 1000);
+  await call(track, { method: 'POST', pin: PIN, body: { action: 'off' }, ip: '8.8.8.1' });
+});

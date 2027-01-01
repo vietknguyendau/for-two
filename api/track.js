@@ -125,7 +125,7 @@ export default async function handler(req, res) {
       }
       if (!cur || !cur.on) return res.status(409).json({ error: "Tracker is off." });
       if (body.action === "post") {
-        const text = clean(body.text, 400), photo = String(body.photo || "");
+        const text = clean(body.text, 1000), photo = String(body.photo || "");
         if (photo && (!photo.startsWith("data:image/") || photo.length > MAX_PHOTO)) return res.status(400).json({ error: "Photo must be a small image." });
         if (!text && !photo) return res.status(400).json({ error: "Add a message or a photo." });
         const id = randomBytes(6).toString("hex");
