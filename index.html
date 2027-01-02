@@ -2160,11 +2160,43 @@ function householdCard(compact){
 const VISIT_EN = 'If you’ve been sick or around anyone who’s sick, please wait a week before visiting. If you’re healthy, we’d still ask you to wear a mask around Xander and wash your hands when you arrive.';
 // Vietnamese wording: have a native speaker in the family read it over before sending.
 const VISIT_VI = 'Nếu bạn đang bị bệnh hoặc vừa tiếp xúc với người bị bệnh, xin vui lòng đợi một tuần rồi hãy đến thăm. Nếu bạn khỏe mạnh, chúng tôi vẫn xin bạn đeo khẩu trang khi ở gần Xander và rửa tay khi đến.';
+function vbRange(x){ return `${new Date(x.start).toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric'})} · ${fmtClock(x.start)}–${fmtClock(x.start + x.mins * 60000)}`; }
+function vbUpcoming(){ const now = Date.now(); return ((trk.visits || {}).slots || []).filter(x => x.start + x.mins * 60000 > now).sort((a, b) => a.start - b.start); }
+function visitBookingCard(){
+  if(sync.mode !== 'synced') return `<div class="card mt" id="vbook"><h3>📅 Visit booking</h3><p class="small muted">Turn on sync to let family book visits.</p></div>`;
+  if(!trk.on) return `<div class="card mt" id="vbook"><h3>📅 Visit booking</h3><p class="small muted">Family book visits from the tracker link. Make the family tracker link first (Today → Go time, or after birth on Today).</p></div>`;
+  const v = trk.visits || {}, slots = vbUpcoming();
+  return `<div class="card mt" id="vbook"><div class="top"><h3>📅 Visit booking</h3><span class="small muted">${v.open ? 'Open' : 'Closed'}</span></div>
+    <label class="check-row"><input type="checkbox" data-vbopen="1" ${v.open ? 'checked' : ''}> Let family book visits on the tracker page</label>
+    <p class="small muted">They pick an open time, add their name and how many are coming, and confirm they haven’t been sick or around anyone sick and will wear a mask. Only you two see who booked.</p>
+    <div class="lbl mt">Add an open time</div>
+    <div class="row"><input type="date" id="vb-date" aria-label="Date" value="${todayKey()}"><input type="time" id="vb-time" aria-label="Start time" value="14:00"></div>
+    <div class="row"><select id="vb-mins" aria-label="How long">${[[30,'30 min'],[45,'45 min'],[60,'1 hour'],[90,'1½ hours'],[120,'2 hours']].map(([m, t]) => `<option value="${m}" ${m === 60 ? 'selected' : ''}>${t}</option>`).join('')}</select><button class="btn" data-vbadd="1" type="button">Add time</button></div>
+    ${slots.length ? `<ul class="list mt">${slots.map(x => `<li><span class="what">${vbRange(x)}<span>${x.booking ? `<b>${esc(x.booking.name)}</b> · ${x.booking.size} ${x.booking.size === 1 ? 'person' : 'people'}${x.booking.note ? ` · ${esc(x.booking.note)}` : ''} · ✓ health ask` : 'Open'}</span></span>
+      ${x.booking ? `<button class="linkish" data-vbunbook="${esc(x.id)}" type="button">Remove booking</button>` : ''}<button class="x" data-vbdel="${esc(x.id)}" aria-label="Remove this time">×</button></li>`).join('')}</ul>` : `<p class="small muted mt">No open times yet.</p>`}
+    ${v.open ? `<button class="btn ghost mt" data-trkshare="1" type="button" style="width:100%">Send the booking link (same as the tracker)</button>` : ''}</div>`;
+}
+function visitsSoonCard(){
+  if(!trk.on) return '';
+  const soon = vbUpcoming().filter(x => x.booking && x.start - Date.now() < 36 * HOUR);
+  if(!soon.length) return '';
+  return `<div class="card mt"><div class="top"><h3>📅 Visits coming up</h3><button class="linkish" data-govb="1" type="button">All visits</button></div><ul class="list">${soon.map(x => `<li><span class="what">${esc(x.booking.name)} · ${x.booking.size} ${x.booking.size === 1 ? 'person' : 'people'}<span>${vbRange(x)}${x.booking.note ? ` · ${esc(x.booking.note)}` : ''}</span></span></li>`).join('')}</ul></div>`;
+}
+function notifyBookings(){
+  try{
+    const seen = new Set(JSON.parse(lsGet('for-two-vbseen') || '[]'));
+    const fresh = vbUpcoming().filter(x => x.booking && !seen.has(x.id + x.booking.at));
+    if(!seen.size && !lsGet('for-two-vbseen')){ lsSet('for-two-vbseen', JSON.stringify(fresh.map(x => x.id + x.booking.at))); return; }
+    fresh.forEach(x => { notify(`📅 ${x.booking.name} booked a visit`, vbRange(x), 'vb-' + x.id); seen.add(x.id + x.booking.at); });
+    if(fresh.length) lsSet('for-two-vbseen', JSON.stringify([...seen].slice(-200)));
+  }catch(e){}
+}
 function visitorsView(){
   const vs = [...(state.meta.visitors || [])].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   const paused = !!state.meta.visitsPaused;
   return `<h2 id="visitors">Visitors</h2>
-    <div class="card form">
+    ${visitBookingCard()}
+    <div class="card form mt">
       <label class="check-row"><input type="checkbox" data-visitpause="1" ${paused ? 'checked' : ''}> Pause all visits for now</label>
       ${paused ? `<p class="small" style="color:var(--caution);font-weight:600">Visits are paused. Use the message below to let people know kindly.</p>` : ''}
       <div class="row"><input type="text" id="v-name" placeholder="Who" aria-label="Visitor"><input type="date" id="v-date" aria-label="Date"><input type="time" id="v-time" aria-label="Time"></div>
@@ -2466,13 +2498,13 @@ async function trackApi(body){
   const r = await fetch('/api/track', {method:'POST', headers:{'content-type':'application/json', 'x-app-pin':pin}, body:JSON.stringify(body)});
   const d = await r.json().catch(() => ({}));
   if(!r.ok) throw new Error(d.error || 'Tracker unavailable');
-  trk = d.on ? {on:true, token:d.token, stage:d.stage, at:d.at, updates:d.updates || [], album:d.album || '', alerts: d.alerts ?? trk.alerts ?? 0, reactions: d.reactions || trk.reactions || {}} : {on:false}; trkAt = Date.now();
+  trk = d.on ? {on:true, token:d.token, stage:d.stage, at:d.at, updates:d.updates || [], album:d.album || '', alerts: d.alerts ?? trk.alerts ?? 0, reactions: d.reactions || trk.reactions || {}, visits: d.visits || trk.visits || {open:false, slots:[]}} : {on:false}; trkAt = Date.now();
   lsSet('for-two-track', JSON.stringify(trk)); return trk;
 }
 function trackRefresh(){
   if(sync.mode !== 'synced' || trkBusy || Date.now() - trkAt < 30000) return;
   trkAt = Date.now(); const before = JSON.stringify(trk);
-  trackApi({action:'get'}).then(() => { if(JSON.stringify(trk) !== before) safeRender(); }).catch(() => {});
+  trackApi({action:'get'}).then(() => { notifyBookings(); if(JSON.stringify(trk) !== before) safeRender(); }).catch(() => {});
 }
 async function trackSet(stage, quietly){
   if(!trk.on || sync.mode !== 'synced') return;
@@ -2971,9 +3003,9 @@ function modeCards(){
   const live = state.meta.feedSession || state.meta.pumpSession;
   if(!bornKey()) return helpCard() + insCard() + leaveCard() + growCard() + hospCard() + todoHTML();
   if(who() === 'Christina'){
-    return (live ? feedCard() : '') + helpCard() + (trk.on ? trackerCard() : '') + (live ? '' : feedCard()) + nightButton() + recoveryCard(false) + handoffCard() + reportCard() + insCard() + leaveCard() + growCard() + todoHTML();
+    return (live ? feedCard() : '') + helpCard() + visitsSoonCard() + (trk.on ? trackerCard() : '') + (live ? '' : feedCard()) + nightButton() + recoveryCard(false) + handoffCard() + reportCard() + insCard() + leaveCard() + growCard() + todoHTML();
   }
-  return helpCard() + momShareCard() + (trk.on ? trackerCard() : '') + (live ? feedCard() : '') + handoffCard() + (live ? '' : feedCard()) + nightButton() + householdCard(true) + insCard() + leaveCard() + reportCard() + growCard() + hospCard() + todoHTML();
+  return helpCard() + momShareCard() + visitsSoonCard() + (trk.on ? trackerCard() : '') + (live ? feedCard() : '') + handoffCard() + (live ? '' : feedCard()) + nightButton() + householdCard(true) + insCard() + leaveCard() + reportCard() + growCard() + hospCard() + todoHTML();
 }
 function birthCheckCard(){
   const i = H().info;
@@ -3773,6 +3805,26 @@ $('#app').addEventListener('click', async e => {
   if(ds.trkphotox){ trkDraft = val('trk-text'); trkPhoto = null; render(); return; }
   if(ds.trkdel){ if(!confirm('Delete this update from the tracker?')) return; try{ await trackApi({action:'delpost', id: ds.trkdel}); render(); }catch(e){ toast('Couldn’t delete. Try again.'); } return; }
   if(ds.trkalbum){ try{ await trackApi({action:'album', url: val('trk-album')}); render(); toast(trk.album ? 'Album link added' : 'Album link removed'); }catch(e){ toast(e.message || 'Couldn’t save the link'); } return; }
+  if(ds.vbadd){
+    const d = val('vb-date'), tm = val('vb-time'); if(!d || !tm){ toast('Pick a date and time'); return; }
+    const start = new Date(`${d}T${tm}`).getTime();
+    try{ await trackApi({action:'addslot', start, mins: Number(val('vb-mins')) || 60}); render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); toast('Time added'); }
+    catch(e){ toast(e.message || 'Couldn’t add that time'); }
+    return;
+  }
+  if(ds.vbdel){
+    const x = vbUpcoming().find(s => s.id === ds.vbdel);
+    if(x && x.booking && !confirm(`${x.booking.name} booked this time. Remove it anyway? Let them know you’ve canceled.`)) return;
+    try{ await trackApi({action:'delslot', slot: ds.vbdel}); render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); }catch(e){ toast('Couldn’t remove. Try again.'); }
+    return;
+  }
+  if(ds.vbunbook){
+    const x = vbUpcoming().find(s => s.id === ds.vbunbook);
+    if(!confirm(`Remove ${x && x.booking ? x.booking.name + '’s' : 'this'} booking? The time opens up again. Let them know.`)) return;
+    try{ await trackApi({action:'unbook', slot: ds.vbunbook}); render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); }catch(e){ toast('Couldn’t remove. Try again.'); }
+    return;
+  }
+  if(ds.govb){ tab = 'more'; hospOpen = false; growOpen = false; openGuide = null; bookOpen = false; render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); return; }
   if(ds.trkoff){ if(!confirm('Turn off the tracker? The link will stop working for everyone.')) return; try{ await trackApi({action:'off'}); render(); toast('Tracker turned off'); }catch(e){ toast('Couldn’t turn it off. Try again.'); } return; }
   if(ds.famsend || ds.famcopy){
     { const st = TRK_FROM_TEXT[ds.famsend || ds.famcopy]; if(st != null && trk.on && (trk.stage || 0) < st) trackSet(st, true); }
@@ -4179,6 +4231,11 @@ $('#app').addEventListener('change', async e => {
     try{ const data = await compressImage(file, 1080, 0.7), pid = 'p-' + uid(); await savePhoto(pid, data); memPhoto = pid; render();
       const f = (id, v) => { const e = document.getElementById(id); if(e) e.value = v; }; f('mm-date', keep.d); f('mm-title', keep.t); f('mm-text', keep.x); toast('Photo added'); }
     catch(err){ toast('Couldn’t use that photo. Try another.'); }
+    return;
+  }
+  if(ds.vbopen){
+    try{ await trackApi({action:'visitopen', open: el.checked}); render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); toast(el.checked ? 'Family can book visits now' : 'Visit booking closed'); }
+    catch(e){ el.checked = !el.checked; toast('Couldn’t change that. Try again.'); }
     return;
   }
   if(ds.ctnote){ state.meta.ctNotes ||= {}; state.meta.ctNotes[ds.ctnote] = el.value.trim().slice(0, 120); touchMeta(); return; }

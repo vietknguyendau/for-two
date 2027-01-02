@@ -61,7 +61,7 @@ test('family tracker: PIN to change, token to view, shows only stage and names',
   assert.equal((await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 7 }, ip: '6.6.6.2' })).status, 400);
   await call(track, { method: 'POST', pin: PIN, body: { action: 'stage', stage: 3 }, ip: '6.6.6.2' });
   const seen = await call(track, { query: { t } });
-  assert.equal(seen.status, 200); assert.deepEqual(Object.keys(seen.body).sort(), ['album', 'at', 'baby', 'mom', 'reactions', 'stage', 'updates']); assert.equal(seen.body.stage, 3);
+  assert.equal(seen.status, 200); assert.deepEqual(Object.keys(seen.body).sort(), ['album', 'at', 'baby', 'mom', 'reactions', 'stage', 'updates', 'visits']); assert.equal(seen.body.stage, 3);
   assert.equal((await call(track, { method: 'POST', pin: '', body: { action: 'stage', stage: 5 }, ip: '6.6.6.3' })).status, 401);
   const posted = await call(track, { method: 'POST', pin: PIN, body: { action: 'post', text: 'All good <b>here</b>', photo: 'data:image/jpeg;base64,AAAA' }, ip: '6.6.6.2' });
   const up = posted.body.updates[0]; assert.equal(up.text, 'All good bhere/b'); assert.equal(up.photo, true);
@@ -140,4 +140,37 @@ test('tracker reactions: token needed, one per device, anonymous', async () => {
   assert.equal((await call(track, { query: { t } })).body.reactions[post], undefined);
   await call(track, { method: 'POST', pin: PIN, body: { action: 'off' }, ip: '9.9.9.1' });
   assert.equal(await db.hgetall('ft:trackreact'), null);
+});
+
+test('visit booking: parents set times, one booking per slot, names only for parents', async () => {
+  const P = (b) => call(track, { method: 'POST', pin: PIN, body: b, ip: '5.5.5.1' });
+  const t = (await P({ action: 'new', mom: 'C', baby: 'X' })).body.token;
+  const start = Date.now() + 86400000;
+  let r = await P({ action: 'addslot', start, mins: 60 });
+  const slot = r.body.visits.slots[0].id;
+  assert.equal((await P({ action: 'addslot', start: start + 30 * 60000, mins: 60 })).status, 409, 'overlapping time refused');
+  const F = (b, ip = '5.5.5.2') => call(track, { method: 'POST', body: { t, ...b }, ip });
+  const book = { action: 'book', slot, name: 'Grandma', size: 2, note: 'Bringing soup', healthy: true, device: 'famdevice1' };
+  assert.equal((await F(book)).status, 409, 'closed until Christina opens booking');
+  await P({ action: 'visitopen', open: true });
+  assert.equal((await F({ ...book, healthy: false })).status, 400, 'health ask required');
+  assert.equal((await F({ ...book, t: 'n'.repeat(24) })).status, 404);
+  assert.equal((await F(book)).status, 200);
+  assert.equal((await F({ ...book, name: 'Aunt Kim', device: 'famdevice2' }, '5.5.5.3')).status, 409, 'no double booking');
+  const pub = await call(track, { query: { t } });
+  assert.equal(pub.body.visits.slots[0].taken, true);
+  assert.ok(!JSON.stringify(pub.body).includes('Grandma'), 'family never see who booked');
+  const mine = await P({ action: 'get' });
+  assert.equal(mine.body.visits.slots[0].booking.name, 'Grandma');
+  assert.equal(mine.body.visits.slots[0].booking.size, 2);
+  await F({ action: 'cancelbook', slot, device: 'famdevice2' }, '5.5.5.3');
+  assert.equal((await call(track, { query: { t } })).body.visits.slots[0].taken, true, 'only the booker can cancel');
+  await F({ action: 'cancelbook', slot, device: 'famdevice1' });
+  assert.equal((await call(track, { query: { t } })).body.visits.slots[0].taken, false);
+  await F(book); await P({ action: 'unbook', slot });
+  assert.equal((await call(track, { query: { t } })).body.visits.slots[0].taken, false, 'parents can remove a booking');
+  await P({ action: 'delslot', slot });
+  assert.equal((await call(track, { query: { t } })).body.visits.slots.length, 0);
+  await P({ action: 'off' });
+  assert.equal(await db.hgetall('ft:trackvisit'), null);
 });

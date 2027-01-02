@@ -16,6 +16,22 @@ const PID = /^[a-z0-9]{6,24}$/;
 const SUBS = "ft:tracksubs", VAPID = "ft:vapid", MAX_SUBS = 200;
 const REACT = "ft:trackreact", EMOJI = ["💙", "❤️", "🙏", "🎉", "😍", "💪"], MAX_REACT = 5000;
 const DEV = /^[a-z0-9]{8,40}$/, TARGET = /^(s[0-9]|[a-z0-9]{6,24})$/;
+// Visit booking: parents set open slots (in the tracker record); family book one per slot.
+// Bookings live in their own hash, one field per slot, claimed with HSETNX so two people can't take the same slot.
+const VISITS = "ft:trackvisit", MAX_SLOTS = 80;
+const devHash = d => createHash("sha256").update(String(d)).digest("hex").slice(0, 16);
+async function bookings() {
+  const all = (await redis.hgetall(VISITS)) || {}, out = {};
+  for (const [slot, raw] of Object.entries(all)) { try { out[slot] = typeof raw === "string" ? JSON.parse(raw) : raw; } catch {} }
+  return out;
+}
+function visitView(cur, b, forParents) {
+  const now = Date.now();
+  const slots = (cur.slots || []).filter(x => forParents || x.start + x.mins * 60000 > now).sort((a, z) => a.start - z.start);
+  return { open: !!cur.visitOpen, slots: slots.map(x => forParents
+    ? { ...x, booking: b[x.id] ? { name: b[x.id].name, size: b[x.id].size, note: b[x.id].note, at: b[x.id].at } : null }
+    : { id: x.id, start: x.start, mins: x.mins, taken: !!b[x.id] }) };
+}
 // Reactions live in their own hash, one field per (target, emoji, device), so family taps never overwrite the parents' posts.
 // Anonymous: only counts are kept and shown.
 async function reactions() {
@@ -99,10 +115,34 @@ export default async function handler(req, res) {
         const data = await redis.hget(PH, ph);
         return data ? res.status(200).json({ data }) : res.status(404).json({ error: "Not found" });
       }
-      return res.status(200).json({ ...publicView(cur), reactions: await reactions() });
+      return res.status(200).json({ ...publicView(cur), reactions: await reactions(), visits: visitView(cur, await bookings(), false) });
     }
     if (req.method === "POST") {
       const pre = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
+      if (pre.action === "book" || pre.action === "cancelbook") {
+        const cur = await load();
+        if (!okToken(cur, String(pre.t || ""))) return res.status(404).json({ error: "This tracker link isn’t active." });
+        const slot = (cur.slots || []).find(x => x.id === String(pre.slot || "")), dev = String(pre.device || "");
+        if (!slot || !DEV.test(dev)) return res.status(400).json({ error: "That time isn’t available." });
+        if (pre.action === "cancelbook") {
+          const b = (await bookings())[slot.id];
+          if (b && b.dev === devHash(dev)) await redis.hdel(VISITS, slot.id);
+          return res.status(200).json({ visits: visitView(cur, await bookings(), false) });
+        }
+        if (!cur.visitOpen) return res.status(409).json({ error: "Visit booking is closed right now." });
+        if (slot.start < Date.now()) return res.status(409).json({ error: "That time has passed." });
+        const name = clean(pre.name, 40), size = Math.round(Number(pre.size));
+        if (!name) return res.status(400).json({ error: "Please add your name." });
+        if (!(size >= 1 && size <= 6)) return res.status(400).json({ error: "How many people are coming (1–6)?" });
+        if (pre.healthy !== true) return res.status(400).json({ error: "Please confirm the health ask." });
+        const ip = (req.headers && (req.headers["x-forwarded-for"] || "").split(",")[0].trim()) || "x";
+        const rk = `ft:visit:ip:${createHash("sha256").update(ip).digest("hex").slice(0, 16)}`;
+        const n = await redis.incr(rk); if (n === 1) await redis.expire(rk, 3600);
+        if (n > 20) return res.status(429).json({ error: "Too many tries. Please text Viet instead." });
+        const ok = await redis.hsetnx(VISITS, slot.id, JSON.stringify({ name, size, note: clean(pre.note, 200), dev: devHash(dev), at: Date.now() }));
+        if (!ok) return res.status(409).json({ error: "Someone just booked that time. Please pick another.", visits: visitView(cur, await bookings(), false) });
+        return res.status(200).json({ ok: true, visits: visitView(cur, await bookings(), false) });
+      }
       if (pre.action === "react") {
         const cur = await load();
         if (!okToken(cur, String(pre.t || ""))) return res.status(404).json({ error: "This tracker link isn’t active." });
@@ -136,10 +176,10 @@ export default async function handler(req, res) {
       if (denied) return res.status(denied.status).json({ error: denied.error, code: denied.code });
       const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
       let cur = await load();
-      if (body.action === "get") return res.status(200).json(cur && cur.on ? { on: true, token: cur.token, alerts: await subCount(), reactions: await reactions(), ...publicView(cur) } : { on: false });
-      if (body.action === "off") { await redis.del(KEY, PH, SUBS, REACT); return res.status(200).json({ on: false }); }
+      if (body.action === "get") return res.status(200).json(cur && cur.on ? { on: true, token: cur.token, alerts: await subCount(), reactions: await reactions(), visits: visitView(cur, await bookings(), true), ...publicView(cur) } : { on: false });
+      if (body.action === "off") { await redis.del(KEY, PH, SUBS, REACT, VISITS); return res.status(200).json({ on: false }); }
       if (body.action === "new") {
-        await redis.del(PH, SUBS, REACT);
+        await redis.del(PH, SUBS, REACT, VISITS);
         cur = { v: 2, on: true, updates: [], album: "", token: randomBytes(18).toString("base64url"), stage: 0, at: Date.now(), mom: clean(body.mom, 30) || "Mom", baby: clean(body.baby, 30) || "Baby" };
         await redis.set(KEY, JSON.stringify(cur));
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });
@@ -178,6 +218,24 @@ export default async function handler(req, res) {
           for (const f of Object.keys(all)) if (f.startsWith(id + "|")) await redis.hdel(REACT, f);
         }
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });
+      }
+      if (body.action === "visitopen") { cur.visitOpen = !!body.open; await save(cur); return res.status(200).json({ on: true, token: cur.token, visits: visitView(cur, await bookings(), true), ...publicView(cur) }); }
+      if (body.action === "addslot") {
+        const start = Number(body.start), mins = Math.round(Number(body.mins));
+        if (!Number.isFinite(start) || start < Date.now() - 3600000 || start > Date.now() + 365 * 86400000) return res.status(400).json({ error: "Pick a date and time ahead." });
+        if (!(mins >= 15 && mins <= 240)) return res.status(400).json({ error: "Visits can be 15 minutes to 4 hours." });
+        cur.slots = (cur.slots || []).filter(x => x.start + x.mins * 60000 > Date.now() - 7 * 86400000);
+        if (cur.slots.length >= MAX_SLOTS) return res.status(400).json({ error: "Too many open times. Remove some first." });
+        if (cur.slots.some(x => start < x.start + x.mins * 60000 && x.start < start + mins * 60000)) return res.status(409).json({ error: "That overlaps another visit time." });
+        cur.slots.push({ id: randomBytes(5).toString("hex"), start, mins });
+        await save(cur);
+        return res.status(200).json({ on: true, token: cur.token, visits: visitView(cur, await bookings(), true), ...publicView(cur) });
+      }
+      if (body.action === "delslot" || body.action === "unbook") {
+        const id = String(body.slot || "");
+        await redis.hdel(VISITS, id);
+        if (body.action === "delslot") { cur.slots = (cur.slots || []).filter(x => x.id !== id); await save(cur); }
+        return res.status(200).json({ on: true, token: cur.token, visits: visitView(cur, await bookings(), true), ...publicView(cur) });
       }
       if (body.action === "album") {
         const a = String(body.url || "").trim();

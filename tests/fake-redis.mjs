@@ -8,6 +8,7 @@ export class FakeRedis {
   async expire(){ return 1; }
   async hget(k, f){ const v = this.db[k]?.[f]; return v === undefined ? null : v; }
   async hset(k, o){ this.db[k] = { ...(this.db[k] || {}), ...o }; }
+  async hsetnx(k, f, v){ this.db[k] ||= {}; if(f in this.db[k]) return 0; this.db[k][f] = v; return 1; }
   async hgetall(k){ return this.db[k] ? { ...this.db[k] } : null; }
   async hdel(k, f){ if(this.db[k]) delete this.db[k][f]; }
   async eval(script, keys, args){

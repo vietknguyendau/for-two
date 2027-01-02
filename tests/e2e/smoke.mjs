@@ -122,6 +122,23 @@ try{
   await V.pg.evaluate('trackSet(4, true)'); await fam.reload(); await fam.waitForTimeout(800);
   check('tracker shows he’s here', (await fam.textContent('body')).includes('Xander is here'));
   await V.pg.evaluate('trackSet(6, true)'); await fam.reload(); await fam.waitForTimeout(800);
+  // Visit booking
+  await V.pg.evaluate("sync.mode = 'synced'; tab='more'; render()");
+  await V.pg.click('[data-vbopen]'); await V.pg.waitForTimeout(400);
+  const tmr = new Date(Date.now() + 86400000), dk = tmr.getFullYear() + '-' + String(tmr.getMonth()+1).padStart(2,'0') + '-' + String(tmr.getDate()).padStart(2,'0');
+  await V.pg.fill('#vb-date', dk); await V.pg.fill('#vb-time', '14:00'); await V.pg.click('[data-vbadd]'); await V.pg.waitForTimeout(400);
+  check('Christina can open booking and add a time', await V.pg.evaluate("trk.visits.open && vbUpcoming().length === 1"));
+  await fam.reload(); await fam.waitForTimeout(1000);
+  await fam.click('[data-vslot]'); await fam.fill('#v-name', 'Grandma'); await fam.selectOption('#v-size', '2');
+  await fam.click('[data-vbook]'); await fam.waitForTimeout(500);
+  check('booking needs the health ask', (await fam.textContent('.visit')).includes('confirm the health ask'));
+  await fam.check('#v-ok'); await fam.click('[data-vbook]'); await fam.waitForTimeout(800);
+  check('family can book a visit', (await fam.textContent('.visit')).includes('You’re booked'));
+  const fam2 = await C.ctx.newPage(); await fam2.goto(link); await fam2.waitForTimeout(1000);
+  check('others see the time as taken, without a name', (await fam2.textContent('.visit')).includes('taken') && !(await fam2.textContent('body')).includes('Grandma'));
+  await fam2.close();
+  await V.pg.evaluate("trkAt = 0; trackApi({action:'get'}).then(() => render())"); await V.pg.waitForTimeout(500);
+  check('parents see who booked', (await V.pg.textContent('#vbook')).includes('Grandma') && (await V.pg.textContent('#vbook')).includes('2 people'));
   check('ready for visitors shows the health asks', (await fam.textContent('body')).includes('Ready for visitors') && (await fam.textContent('body')).includes('wear a mask'));
   await V.pg.evaluate("trackApi({action:'off'})"); await V.pg.waitForTimeout(300); await fam.reload(); await fam.waitForTimeout(800);
   check('turned-off link stops working', (await fam.textContent('body')).includes('isn’t active'));

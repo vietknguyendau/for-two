@@ -57,6 +57,23 @@
   .rx{border:1px solid var(--line);background:#191534;color:var(--ink);border-radius:999px;padding:6px 10px;font:inherit;font-size:15px;line-height:1;cursor:pointer;min-height:36px}
   .rx b{font-size:13px;margin-left:4px;color:var(--muted);font-weight:700}
   .rx.on{border-color:var(--glow);background:#3a2f12}.rx.on b{color:var(--glow)}
+  .visit{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:22px}
+  .visit h2{font-size:18px;margin:0 0 4px}.visit .sub{font-size:14px;color:var(--muted);margin-bottom:10px}
+  .vday{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px}
+  .vslots{display:flex;flex-wrap:wrap;gap:8px}
+  .vs{border:1px solid var(--line);background:#191534;color:var(--ink);border-radius:12px;padding:10px 12px;font:inherit;font-size:15px;cursor:pointer}
+  .vs.sel{border-color:var(--glow);background:#3a2f12}
+  .vs[disabled]{opacity:.45;cursor:default;text-decoration:line-through}
+  .vs.mine{border-color:#5be38b;color:#bff5d2;text-decoration:none;opacity:1}
+  .vform{margin-top:14px;display:grid;gap:10px}
+  .vform input,.vform select,.vform textarea{width:100%;box-sizing:border-box;background:#191534;border:1px solid var(--line);border-radius:12px;color:var(--ink);padding:12px;font:inherit;font-size:16px}
+  .vform label{font-size:13px;color:var(--muted)}
+  .vcheck{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.4;color:var(--ink)}
+  .vcheck input{width:22px;height:22px;flex:none;margin-top:1px}
+  .vbtn{padding:14px;border-radius:14px;border:0;background:linear-gradient(90deg,#7c6cff,#5aa9ff);color:#fff;font:inherit;font-weight:700;font-size:16px;cursor:pointer}
+  .vmsg{font-size:14px;margin-top:10px}.vmsg.err{color:#ffb3a3}.vmsg.ok{color:#bff5d2}
+  .vmine{margin-top:12px;padding:12px;border-radius:12px;border:1px solid #2f6b47;background:#12261b;font-size:15px}
+  .vmine button{background:none;border:0;color:#ffb3a3;text-decoration:underline;font:inherit;font-size:14px;cursor:pointer;padding:0;margin-left:6px}
   canvas{position:fixed;inset:0;pointer-events:none;z-index:5}
   @media (max-width:400px){.dot{width:36px;height:36px;font-size:16px}.track{top:15px}.st span{font-size:9.5px}}
   @media (prefers-reduced-motion:reduce){.st.now .dot{animation:none}.track i{transition:none}}
@@ -70,6 +87,32 @@
   var token = (location.hash.match(/t=([A-Za-z0-9_-]+)/) || [])[1] || '';
   var app = document.getElementById('app'), last = -1, timer = null, photos = {}, seenAt = 0, lastData = null;
   var EMOJI = ['💙','❤️','🙏','🎉','😍','💪'];
+  var vSel = null, vMsg = '', vErr = false;
+  function myVisits(){ try{ return JSON.parse(ls('trk-visits') || '[]') || []; }catch(e){ return []; } }
+  function setMyVisits(a){ ls('trk-visits', JSON.stringify(a)); }
+  function hm(ts){ return new Date(ts).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}); }
+  function visitHTML(d){
+    var v = d.visits; if(!v || !v.open || !(v.slots || []).length) return '';
+    var mine = myVisits(), booked = v.slots.filter(function(x){ return mine.indexOf(x.id) > -1 && x.taken; });
+    var days = {}, order = [];
+    v.slots.forEach(function(x){ var k = new Date(x.start).toDateString(); if(!days[k]){ days[k] = []; order.push(k); } days[k].push(x); });
+    var sel = v.slots.filter(function(x){ return x.id === vSel && !x.taken; })[0];
+    return '<div class="visit"><h2>Book a visit</h2><p class="sub">Pick a time that works. Only one group per time.</p>' +
+      booked.map(function(x){ return '<div class="vmine">✅ You’re booked for ' + new Date(x.start).toLocaleDateString([], {weekday:'short', month:'short', day:'numeric'}) + ', ' + hm(x.start) + '–' + hm(x.start + x.mins * 60000) + '<button data-vcancel="' + esc(x.id) + '" type="button">Cancel</button></div>'; }).join('') +
+      order.map(function(k){ return '<div class="vday">' + new Date(days[k][0].start).toLocaleDateString([], {weekday:'long', month:'short', day:'numeric'}) + '</div><div class="vslots">' +
+        days[k].map(function(x){ var m = mine.indexOf(x.id) > -1 && x.taken;
+          return '<button class="vs' + (x.id === vSel ? ' sel' : '') + (m ? ' mine' : '') + '" data-vslot="' + esc(x.id) + '" type="button"' + (x.taken ? ' disabled' : '') + '>' + hm(x.start) + '–' + hm(x.start + x.mins * 60000) + (m ? ' · yours' : x.taken ? ' · taken' : '') + '</button>'; }).join('') + '</div>'; }).join('') +
+      (sel ? '<div class="vform" id="vform"><div><label for="v-name">Your name</label><input id="v-name" maxlength="40" autocomplete="name" value="' + esc(ls('trk-vname') || '') + '"></div>' +
+        '<div><label for="v-size">How many people (including you)</label><select id="v-size">' + [1,2,3,4,5,6].map(function(n){ return '<option>' + n + '</option>'; }).join('') + '</select></div>' +
+        '<div><label for="v-note">Note (optional)</label><textarea id="v-note" rows="2" maxlength="200" placeholder="e.g. bringing dinner"></textarea></div>' +
+        '<label class="vcheck"><input type="checkbox" id="v-ok"><span>I haven’t been sick or around anyone who’s sick in the past week, and I’ll wear a mask around ' + esc(d.baby) + '.</span></label>' +
+        '<button class="vbtn" data-vbook="' + esc(sel.id) + '" type="button">Book ' + hm(sel.start) + '</button></div>' : '') +
+      (vMsg ? '<p class="vmsg ' + (vErr ? 'err' : 'ok') + '">' + esc(vMsg) + '</p>' : '') + '</div>';
+  }
+  function visitPost(body){
+    return fetch('/api/track', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(Object.assign({t: token, device: device}, body))})
+      .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, j: j}; }); });
+  }
   function ls(k, v){ try{ if(v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); }catch(e){ return null; } }
   var device = ls('trk-dev'); if(!device){ device = Array.from(crypto.getRandomValues(new Uint8Array(12)), function(b){ return (b % 36).toString(36); }).join(''); ls('trk-dev', device); }
   var mine = {}; try{ mine = JSON.parse(ls('trk-mine') || '{}') || {}; }catch(e){}
@@ -119,6 +162,28 @@
   }
   document.addEventListener('click', function(e){
     var rx = e.target.closest('[data-react]'); if(rx){ react(rx.getAttribute('data-react')); return; }
+    var vs = e.target.closest('[data-vslot]'); if(vs){ vSel = vSel === vs.getAttribute('data-vslot') ? null : vs.getAttribute('data-vslot'); vMsg = ''; render(lastData); var f = document.getElementById('v-name'); if(f && !f.value) f.focus(); return; }
+    var vb = e.target.closest('[data-vbook]'); if(vb){
+      var name = (document.getElementById('v-name').value || '').trim(), size = Number(document.getElementById('v-size').value), note = document.getElementById('v-note').value, okh = document.getElementById('v-ok').checked;
+      if(!name){ vMsg = 'Please add your name.'; vErr = true; render(lastData); return; }
+      if(!okh){ vMsg = 'Please confirm the health ask to book.'; vErr = true; var keep = {n: name, s: size, t: note}; render(lastData); document.getElementById('v-name').value = keep.n; document.getElementById('v-size').value = keep.s; document.getElementById('v-note').value = keep.t; return; }
+      ls('trk-vname', name); vb.disabled = true;
+      visitPost({action:'book', slot: vb.getAttribute('data-vbook'), name: name, size: size, note: note, healthy: true}).then(function(res){
+        if(res.j.visits) lastData.visits = res.j.visits;
+        if(res.ok){ var m = myVisits(); m.push(vb.getAttribute('data-vbook')); setMyVisits(m); vSel = null; vMsg = 'You’re booked! See you then 💙'; vErr = false; }
+        else { vMsg = res.j.error || 'Couldn’t book that time.'; vErr = true; vSel = null; }
+        render(lastData);
+      }).catch(function(){ vMsg = 'Couldn’t reach the tracker. Check your connection.'; vErr = true; render(lastData); });
+      return;
+    }
+    var vc = e.target.closest('[data-vcancel]'); if(vc){
+      if(!confirm('Cancel this visit?')) return;
+      visitPost({action:'cancelbook', slot: vc.getAttribute('data-vcancel')}).then(function(res){
+        if(res.j.visits) lastData.visits = res.j.visits;
+        setMyVisits(myVisits().filter(function(x){ return x !== vc.getAttribute('data-vcancel'); })); vMsg = 'Visit canceled.'; vErr = false; render(lastData);
+      }).catch(function(){});
+      return;
+    }
     var b = e.target.closest('[data-bell]'); if(!b) return;
     var k = b.getAttribute('data-bell');
     if(k === 'ios'){ var h = document.getElementById('bell-help'); if(h) h.hidden = false; return; }
@@ -161,6 +226,7 @@
       '<div class="when">Updated ' + new Date(d.at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' · ' + ago(d.at) + '</div></div>' +
       '<div id="bellbox">' + bellHTML() + '</div>' +
       (/^https:\/\//.test(d.album || '') ? '<a class="album" href="' + esc(d.album) + '" target="_blank" rel="noopener noreferrer">📸 See the photos</a>' : '') +
+      visitHTML(d) +
       ((d.updates || []).length ? '<div class="feed"><h2>Updates</h2>' + d.updates.slice().reverse().map(function(u, i){
         var when = new Date(u.at);
         return '<div class="post' + (i === 0 && Date.now() - u.at < 3600000 ? ' new' : '') + '"><time>' + when.toLocaleDateString([], {weekday:'short'}) + ' ' + when.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' · ' + ago(u.at) + '</time>' +
@@ -181,7 +247,7 @@
     fetch('/api/track?t=' + encodeURIComponent(token), {cache:'no-store'}).then(function(r){
       if(r.status === 404){ app.innerHTML = '<p class="msg">This tracker isn’t active right now. 💜</p>'; return null; }
       return r.ok ? r.json() : null;
-    }).then(function(d){ if(d) render(d); }).catch(function(){});
+    }).then(function(d){ if(d && !document.getElementById('vform')) render(d); else if(d) lastData = Object.assign(d, {}); }).catch(function(){});
   }
   function confetti(){
     var cv = document.getElementById('cf'), x = cv.getContext('2d'), W = cv.width = innerWidth, H = cv.height = innerHeight, P = [], t = 0;
