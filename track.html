@@ -60,10 +60,14 @@
   .visit{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:22px}
   .visit h2{font-size:18px;margin:0 0 4px}.visit .sub{font-size:14px;color:var(--muted);margin-bottom:10px}
   .vday{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px}
-  .vslots{display:flex;flex-wrap:wrap;gap:8px}
-  .vs{border:1px solid var(--line);background:#191534;color:var(--ink);border-radius:12px;padding:10px 12px;font:inherit;font-size:15px;cursor:pointer}
+  .vslots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .vdays{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 8px;margin:0 -2px;scrollbar-width:none}
+  .vd{flex:none;width:62px;border:1px solid var(--line);background:#191534;color:var(--ink);border-radius:14px;padding:8px 4px;font:inherit;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
+  .vd span{font-size:11px;color:var(--muted);text-transform:uppercase}.vd b{font-size:20px}.vd small{font-size:10px;color:#9fe6b8}
+  .vd.full small{color:var(--muted)}.vd.sel{border-color:var(--glow);background:#3a2f12}
+  .vs{border:1px solid var(--line);background:#191534;color:var(--ink);border-radius:12px;padding:12px 6px;font:inherit;font-size:15px;cursor:pointer}
   .vs.sel{border-color:var(--glow);background:#3a2f12}
-  .vs[disabled]{opacity:.45;cursor:default;text-decoration:line-through}
+  .vs[disabled]{opacity:.4;cursor:default;font-size:12px}
   .vs.mine{border-color:#5be38b;color:#bff5d2;text-decoration:none;opacity:1}
   .vform{margin-top:14px;display:grid;gap:10px}
   .vform input,.vform select,.vform textarea{width:100%;box-sizing:border-box;background:#191534;border:1px solid var(--line);border-radius:12px;color:var(--ink);padding:12px;font:inherit;font-size:16px}
@@ -87,26 +91,39 @@
   var token = (location.hash.match(/t=([A-Za-z0-9_-]+)/) || [])[1] || '';
   var app = document.getElementById('app'), last = -1, timer = null, photos = {}, seenAt = 0, lastData = null;
   var EMOJI = ['💙','❤️','🙏','🎉','😍','💪'];
-  var vSel = null, vMsg = '', vErr = false;
-  function myVisits(){ try{ return JSON.parse(ls('trk-visits') || '[]') || []; }catch(e){ return []; } }
+  var vSel = null, vMsg = '', vErr = false, vDay = null;
+  function myVisits(){ try{ return (JSON.parse(ls('trk-visits') || '[]') || []).map(Number); }catch(e){ return []; } }
   function setMyVisits(a){ ls('trk-visits', JSON.stringify(a)); }
-  function hm(ts){ return new Date(ts).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}); }
+  // Times are shown and built in the parents' time zone.
+  function tzParts(ts, tz){ var o = {}; new Intl.DateTimeFormat('en-US', {timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'}).formatToParts(ts).forEach(function(x){ o[x.type] = x.value; }); return o; }
+  function tzOff(ts, tz){ var p = tzParts(ts, tz); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute) - Math.floor(ts / 60000) * 60000; }
+  function dayKey(ts, tz){ var p = tzParts(ts, tz); return p.year + '-' + p.month + '-' + p.day; }
+  function tsFor(key, minutes, tz){ var a = key.split('-'), g = Date.UTC(+a[0], +a[1] - 1, +a[2], 0, minutes), t = g - tzOff(g, tz), o = tzOff(t, tz); return g - o; }
+  function hm(ts, tz){ return new Date(ts).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', timeZone: tz}); }
+  function dayLabel(key, tz, long){ return new Date(tsFor(key, 720, tz)).toLocaleDateString([], long ? {weekday: 'long', month: 'short', day: 'numeric', timeZone: tz} : {weekday: 'short', timeZone: tz}); }
+  function calDays(cfg){ var out = [], seen = {}; for(var i = 0; i <= cfg.days; i++){ var k = dayKey(Date.now() + i * 86400000, cfg.tz); if(!seen[k]){ seen[k] = 1; out.push(k); } } return out.slice(0, cfg.days); }
+  function daySlots(key, cfg){ var out = [], now = Date.now(); for(var m = cfg.from; m + cfg.mins <= cfg.to; m += cfg.mins){ var t = tsFor(key, m, cfg.tz); if(t > now) out.push(t); } return out; }
   function visitHTML(d){
-    var v = d.visits; if(!v || !v.open || !(v.slots || []).length) return '';
-    var mine = myVisits(), booked = v.slots.filter(function(x){ return mine.indexOf(x.id) > -1 && x.taken; });
-    var days = {}, order = [];
-    v.slots.forEach(function(x){ var k = new Date(x.start).toDateString(); if(!days[k]){ days[k] = []; order.push(k); } days[k].push(x); });
-    var sel = v.slots.filter(function(x){ return x.id === vSel && !x.taken; })[0];
-    return '<div class="visit"><h2>Book a visit</h2><p class="sub">Pick a time that works. Only one group per time.</p>' +
-      booked.map(function(x){ return '<div class="vmine">✅ You’re booked for ' + new Date(x.start).toLocaleDateString([], {weekday:'short', month:'short', day:'numeric'}) + ', ' + hm(x.start) + '–' + hm(x.start + x.mins * 60000) + '<button data-vcancel="' + esc(x.id) + '" type="button">Cancel</button></div>'; }).join('') +
-      order.map(function(k){ return '<div class="vday">' + new Date(days[k][0].start).toLocaleDateString([], {weekday:'long', month:'short', day:'numeric'}) + '</div><div class="vslots">' +
-        days[k].map(function(x){ var m = mine.indexOf(x.id) > -1 && x.taken;
-          return '<button class="vs' + (x.id === vSel ? ' sel' : '') + (m ? ' mine' : '') + '" data-vslot="' + esc(x.id) + '" type="button"' + (x.taken ? ' disabled' : '') + '>' + hm(x.start) + '–' + hm(x.start + x.mins * 60000) + (m ? ' · yours' : x.taken ? ' · taken' : '') + '</button>'; }).join('') + '</div>'; }).join('') +
-      (sel ? '<div class="vform" id="vform"><div><label for="v-name">Your name</label><input id="v-name" maxlength="40" autocomplete="name" value="' + esc(ls('trk-vname') || '') + '"></div>' +
+    var v = d.visits; if(!v || !v.open || !v.cfg) return '';
+    var cfg = v.cfg, mine = myVisits(), taken = v.taken || [], blocked = v.blocked || [];
+    var free = function(t){ return taken.indexOf(t) < 0 && blocked.indexOf(t) < 0; };
+    var days = calDays(cfg).filter(function(k){ return daySlots(k, cfg).length; });
+    if(!days.length) return '';
+    if(!vDay || days.indexOf(vDay) < 0) vDay = days.filter(function(k){ return daySlots(k, cfg).some(free); })[0] || days[0];
+    var booked = taken.filter(function(t){ return mine.indexOf(t) > -1 && t > Date.now(); }).sort();
+    var slots = daySlots(vDay, cfg);
+    return '<div class="visit"><h2>Book a visit</h2><p class="sub">Pick a day, then an open time. One group per time.</p>' +
+      booked.map(function(t){ return '<div class="vmine">✅ You’re booked for ' + dayLabel(dayKey(t, cfg.tz), cfg.tz, true) + ', ' + hm(t, cfg.tz) + '–' + hm(t + cfg.mins * 60000, cfg.tz) + '<button data-vcancel="' + t + '" type="button">Cancel</button></div>'; }).join('') +
+      '<div class="vdays">' + days.map(function(k){ var n = daySlots(k, cfg).filter(free).length, a = k.split('-');
+        return '<button class="vd' + (k === vDay ? ' sel' : '') + (n ? '' : ' full') + '" data-vday="' + k + '" type="button"><span>' + dayLabel(k, cfg.tz) + '</span><b>' + (+a[2]) + '</b><small>' + (n ? n + ' open' : 'full') + '</small></button>'; }).join('') + '</div>' +
+      '<div class="vday">' + dayLabel(vDay, cfg.tz, true) + '</div><div class="vslots">' +
+      slots.map(function(t){ var m = mine.indexOf(t) > -1 && taken.indexOf(t) > -1, ok = free(t);
+        return '<button class="vs' + (t === vSel ? ' sel' : '') + (m ? ' mine' : '') + '" data-vslot="' + t + '" type="button"' + (ok ? '' : ' disabled') + '>' + hm(t, cfg.tz) + (m ? ' · yours' : ok ? '' : ' · unavailable') + '</button>'; }).join('') + '</div>' +
+      (vSel && free(vSel) ? '<div class="vform" id="vform"><p class="sub" style="margin:0">' + dayLabel(dayKey(vSel, cfg.tz), cfg.tz, true) + ', ' + hm(vSel, cfg.tz) + '–' + hm(vSel + cfg.mins * 60000, cfg.tz) + '</p><div><label for="v-name">Your name</label><input id="v-name" maxlength="40" autocomplete="name" value="' + esc(ls('trk-vname') || '') + '"></div>' +
         '<div><label for="v-size">How many people (including you)</label><select id="v-size">' + [1,2,3,4,5,6].map(function(n){ return '<option>' + n + '</option>'; }).join('') + '</select></div>' +
         '<div><label for="v-note">Note (optional)</label><textarea id="v-note" rows="2" maxlength="200" placeholder="e.g. bringing dinner"></textarea></div>' +
         '<label class="vcheck"><input type="checkbox" id="v-ok"><span>I haven’t been sick or around anyone who’s sick in the past week, and I’ll wear a mask around ' + esc(d.baby) + '.</span></label>' +
-        '<button class="vbtn" data-vbook="' + esc(sel.id) + '" type="button">Book ' + hm(sel.start) + '</button></div>' : '') +
+        '<button class="vbtn" data-vbook="' + vSel + '" type="button">Book ' + hm(vSel, cfg.tz) + '</button></div>' : '') +
       (vMsg ? '<p class="vmsg ' + (vErr ? 'err' : 'ok') + '">' + esc(vMsg) + '</p>' : '') + '</div>';
   }
   function visitPost(body){
@@ -162,15 +179,16 @@
   }
   document.addEventListener('click', function(e){
     var rx = e.target.closest('[data-react]'); if(rx){ react(rx.getAttribute('data-react')); return; }
-    var vs = e.target.closest('[data-vslot]'); if(vs){ vSel = vSel === vs.getAttribute('data-vslot') ? null : vs.getAttribute('data-vslot'); vMsg = ''; render(lastData); var f = document.getElementById('v-name'); if(f && !f.value) f.focus(); return; }
+    var vdy = e.target.closest('[data-vday]'); if(vdy){ vDay = vdy.getAttribute('data-vday'); vSel = null; vMsg = ''; render(lastData); return; }
+    var vs = e.target.closest('[data-vslot]'); if(vs){ var sv = Number(vs.getAttribute('data-vslot')); vSel = vSel === sv ? null : sv; vMsg = ''; render(lastData); var f = document.getElementById('v-name'); if(f && !f.value) f.focus(); return; }
     var vb = e.target.closest('[data-vbook]'); if(vb){
       var name = (document.getElementById('v-name').value || '').trim(), size = Number(document.getElementById('v-size').value), note = document.getElementById('v-note').value, okh = document.getElementById('v-ok').checked;
       if(!name){ vMsg = 'Please add your name.'; vErr = true; render(lastData); return; }
       if(!okh){ vMsg = 'Please confirm the health ask to book.'; vErr = true; var keep = {n: name, s: size, t: note}; render(lastData); document.getElementById('v-name').value = keep.n; document.getElementById('v-size').value = keep.s; document.getElementById('v-note').value = keep.t; return; }
       ls('trk-vname', name); vb.disabled = true;
-      visitPost({action:'book', slot: vb.getAttribute('data-vbook'), name: name, size: size, note: note, healthy: true}).then(function(res){
+      visitPost({action:'book', slot: Number(vb.getAttribute('data-vbook')), name: name, size: size, note: note, healthy: true}).then(function(res){
         if(res.j.visits) lastData.visits = res.j.visits;
-        if(res.ok){ var m = myVisits(); m.push(vb.getAttribute('data-vbook')); setMyVisits(m); vSel = null; vMsg = 'You’re booked! See you then 💙'; vErr = false; }
+        if(res.ok){ var m = myVisits(); m.push(Number(vb.getAttribute('data-vbook'))); setMyVisits(m); vSel = null; vMsg = 'You’re booked! See you then 💙'; vErr = false; }
         else { vMsg = res.j.error || 'Couldn’t book that time.'; vErr = true; vSel = null; }
         render(lastData);
       }).catch(function(){ vMsg = 'Couldn’t reach the tracker. Check your connection.'; vErr = true; render(lastData); });
@@ -178,9 +196,9 @@
     }
     var vc = e.target.closest('[data-vcancel]'); if(vc){
       if(!confirm('Cancel this visit?')) return;
-      visitPost({action:'cancelbook', slot: vc.getAttribute('data-vcancel')}).then(function(res){
+      visitPost({action:'cancelbook', slot: Number(vc.getAttribute('data-vcancel'))}).then(function(res){
         if(res.j.visits) lastData.visits = res.j.visits;
-        setMyVisits(myVisits().filter(function(x){ return x !== vc.getAttribute('data-vcancel'); })); vMsg = 'Visit canceled.'; vErr = false; render(lastData);
+        setMyVisits(myVisits().filter(function(x){ return x !== Number(vc.getAttribute('data-vcancel')); })); vMsg = 'Visit canceled.'; vErr = false; render(lastData);
       }).catch(function(){});
       return;
     }

@@ -16,21 +16,38 @@ const PID = /^[a-z0-9]{6,24}$/;
 const SUBS = "ft:tracksubs", VAPID = "ft:vapid", MAX_SUBS = 200;
 const REACT = "ft:trackreact", EMOJI = ["💙", "❤️", "🙏", "🎉", "😍", "💪"], MAX_REACT = 5000;
 const DEV = /^[a-z0-9]{8,40}$/, TARGET = /^(s[0-9]|[a-z0-9]{6,24})$/;
-// Visit booking: parents set open slots (in the tracker record); family book one per slot.
-// Bookings live in their own hash, one field per slot, claimed with HSETNX so two people can't take the same slot.
-const VISITS = "ft:trackvisit", MAX_SLOTS = 80;
+// Visit booking calendar: parents set visiting hours once; every slot in those hours is open unless blocked.
+// A slot is identified by its start time (ms). Bookings live in their own hash, one field per slot,
+// claimed with HSETNX so two people can't take the same time.
+const VISITS = "ft:trackvisit", MAX_BLOCKS = 1000;
 const devHash = d => createHash("sha256").update(String(d)).digest("hex").slice(0, 16);
+const DEFAULT_CFG = { from: 600, to: 1080, mins: 60, days: 14, tz: "America/Chicago" };
+function okTz(tz) { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; } }
+function cfgOf(cur) { const c = { ...DEFAULT_CFG, ...(cur.vcfg || {}) }; if (!okTz(c.tz)) c.tz = DEFAULT_CFG.tz; return c; }
+function localMinutes(ts, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", hour: "2-digit", minute: "2-digit" }).formatToParts(ts).map(x => [x.type, x.value]));
+  return (Number(p.hour) % 24) * 60 + Number(p.minute);
+}
+function validSlot(cfg, ts) {
+  if (!Number.isInteger(ts) || ts % 60000) return false;
+  const now = Date.now();
+  if (ts <= now || ts > now + (cfg.days + 1) * 86400000) return false;
+  const m = localMinutes(ts, cfg.tz);
+  return m >= cfg.from && m + cfg.mins <= cfg.to && (m - cfg.from) % cfg.mins === 0;
+}
 async function bookings() {
   const all = (await redis.hgetall(VISITS)) || {}, out = {};
   for (const [slot, raw] of Object.entries(all)) { try { out[slot] = typeof raw === "string" ? JSON.parse(raw) : raw; } catch {} }
   return out;
 }
 function visitView(cur, b, forParents) {
-  const now = Date.now();
-  const slots = (cur.slots || []).filter(x => forParents || x.start + x.mins * 60000 > now).sort((a, z) => a.start - z.start);
-  return { open: !!cur.visitOpen, slots: slots.map(x => forParents
-    ? { ...x, booking: b[x.id] ? { name: b[x.id].name, size: b[x.id].size, note: b[x.id].note, at: b[x.id].at } : null }
-    : { id: x.id, start: x.start, mins: x.mins, taken: !!b[x.id] }) };
+  const now = Date.now(), cfg = cfgOf(cur);
+  const blocked = (cur.vblocked || []).filter(t => t > now - 86400000);
+  const future = Object.keys(b).map(Number).filter(t => t + cfg.mins * 60000 > now - (forParents ? 86400000 : 0));
+  const v = { open: !!cur.visitOpen, cfg, blocked };
+  if (forParents) v.bookings = Object.fromEntries(future.map(t => [t, { name: b[t].name, size: b[t].size, note: b[t].note, at: b[t].at }]));
+  else v.taken = future;
+  return v;
 }
 // Reactions live in their own hash, one field per (target, emoji, device), so family taps never overwrite the parents' posts.
 // Anonymous: only counts are kept and shown.
@@ -122,15 +139,15 @@ export default async function handler(req, res) {
       if (pre.action === "book" || pre.action === "cancelbook") {
         const cur = await load();
         if (!okToken(cur, String(pre.t || ""))) return res.status(404).json({ error: "This tracker link isn’t active." });
-        const slot = (cur.slots || []).find(x => x.id === String(pre.slot || "")), dev = String(pre.device || "");
-        if (!slot || !DEV.test(dev)) return res.status(400).json({ error: "That time isn’t available." });
+        const cfg = cfgOf(cur), start = Number(pre.slot), dev = String(pre.device || ""), field = String(start);
+        if (!DEV.test(dev) || !Number.isInteger(start)) return res.status(400).json({ error: "That time isn’t available." });
         if (pre.action === "cancelbook") {
-          const b = (await bookings())[slot.id];
-          if (b && b.dev === devHash(dev)) await redis.hdel(VISITS, slot.id);
+          const b = (await bookings())[field];
+          if (b && b.dev === devHash(dev)) await redis.hdel(VISITS, field);
           return res.status(200).json({ visits: visitView(cur, await bookings(), false) });
         }
         if (!cur.visitOpen) return res.status(409).json({ error: "Visit booking is closed right now." });
-        if (slot.start < Date.now()) return res.status(409).json({ error: "That time has passed." });
+        if (!validSlot(cfg, start) || (cur.vblocked || []).includes(start)) return res.status(409).json({ error: "That time isn’t available. Please pick another.", visits: visitView(cur, await bookings(), false) });
         const name = clean(pre.name, 40), size = Math.round(Number(pre.size));
         if (!name) return res.status(400).json({ error: "Please add your name." });
         if (!(size >= 1 && size <= 6)) return res.status(400).json({ error: "How many people are coming (1–6)?" });
@@ -139,7 +156,7 @@ export default async function handler(req, res) {
         const rk = `ft:visit:ip:${createHash("sha256").update(ip).digest("hex").slice(0, 16)}`;
         const n = await redis.incr(rk); if (n === 1) await redis.expire(rk, 3600);
         if (n > 20) return res.status(429).json({ error: "Too many tries. Please text Viet instead." });
-        const ok = await redis.hsetnx(VISITS, slot.id, JSON.stringify({ name, size, note: clean(pre.note, 200), dev: devHash(dev), at: Date.now() }));
+        const ok = await redis.hsetnx(VISITS, field, JSON.stringify({ name, size, note: clean(pre.note, 200), dev: devHash(dev), at: Date.now() }));
         if (!ok) return res.status(409).json({ error: "Someone just booked that time. Please pick another.", visits: visitView(cur, await bookings(), false) });
         return res.status(200).json({ ok: true, visits: visitView(cur, await bookings(), false) });
       }
@@ -219,24 +236,23 @@ export default async function handler(req, res) {
         }
         return res.status(200).json({ on: true, token: cur.token, ...publicView(cur) });
       }
-      if (body.action === "visitopen") { cur.visitOpen = !!body.open; await save(cur); return res.status(200).json({ on: true, token: cur.token, visits: visitView(cur, await bookings(), true), ...publicView(cur) }); }
-      if (body.action === "addslot") {
-        const start = Number(body.start), mins = Math.round(Number(body.mins));
-        if (!Number.isFinite(start) || start < Date.now() - 3600000 || start > Date.now() + 365 * 86400000) return res.status(400).json({ error: "Pick a date and time ahead." });
-        if (!(mins >= 15 && mins <= 240)) return res.status(400).json({ error: "Visits can be 15 minutes to 4 hours." });
-        cur.slots = (cur.slots || []).filter(x => x.start + x.mins * 60000 > Date.now() - 7 * 86400000);
-        if (cur.slots.length >= MAX_SLOTS) return res.status(400).json({ error: "Too many open times. Remove some first." });
-        if (cur.slots.some(x => start < x.start + x.mins * 60000 && x.start < start + mins * 60000)) return res.status(409).json({ error: "That overlaps another visit time." });
-        cur.slots.push({ id: randomBytes(5).toString("hex"), start, mins });
-        await save(cur);
-        return res.status(200).json({ on: true, token: cur.token, visits: visitView(cur, await bookings(), true), ...publicView(cur) });
+      const vout = async () => res.status(200).json({ on: true, token: cur.token, visits: visitView(cur, await bookings(), true), ...publicView(cur) });
+      if (body.action === "visitopen") { cur.visitOpen = !!body.open; await save(cur); return vout(); }
+      if (body.action === "visitcfg") {
+        const c = cfgOf(cur), from = Math.round(Number(body.from ?? c.from)), to = Math.round(Number(body.to ?? c.to)), mins = Math.round(Number(body.mins ?? c.mins)), days = Math.round(Number(body.days ?? c.days));
+        const tz = typeof body.tz === "string" && okTz(body.tz) ? body.tz : c.tz;
+        if (!(from >= 0 && to <= 1440 && to - from >= 15)) return res.status(400).json({ error: "Visiting hours need an end after the start." });
+        if (![30, 45, 60, 90, 120].includes(mins)) return res.status(400).json({ error: "Pick a visit length." });
+        if (!(days >= 1 && days <= 60)) return res.status(400).json({ error: "Pick how many days ahead." });
+        cur.vcfg = { from, to, mins, days, tz }; await save(cur); return vout();
       }
-      if (body.action === "delslot" || body.action === "unbook") {
-        const id = String(body.slot || "");
-        await redis.hdel(VISITS, id);
-        if (body.action === "delslot") { cur.slots = (cur.slots || []).filter(x => x.id !== id); await save(cur); }
-        return res.status(200).json({ on: true, token: cur.token, visits: visitView(cur, await bookings(), true), ...publicView(cur) });
+      if (body.action === "block") {
+        const list = (Array.isArray(body.starts) ? body.starts : [body.start]).map(Number).filter(Number.isInteger).slice(0, 200);
+        const set = new Set((cur.vblocked || []).filter(t => t > Date.now() - 86400000));
+        for (const t of list) { if (body.on === false) set.delete(t); else set.add(t); }
+        cur.vblocked = [...set].sort((a, z) => a - z).slice(-MAX_BLOCKS); await save(cur); return vout();
       }
+      if (body.action === "unbook") { await redis.hdel(VISITS, String(Number(body.slot))); return vout(); }
       if (body.action === "album") {
         const a = String(body.url || "").trim();
         if (a && !okAlbum(a)) return res.status(400).json({ error: "Album link must start with https://" });

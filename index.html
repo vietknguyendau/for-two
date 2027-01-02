@@ -391,6 +391,16 @@ nav button[aria-current="page"]{color:var(--violet)}
 
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 body.night-on{background:#000}
+.vb-days{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 8px;margin-top:6px;scrollbar-width:none}
+.vb-d{flex:none;width:62px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:14px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;gap:2px;font:inherit}
+.vb-d span{font-size:11px;color:var(--muted);text-transform:uppercase}.vb-d b{font-size:20px}.vb-d small{font-size:10px;color:var(--muted)}
+.vb-d.sel{border-color:var(--violet);box-shadow:0 0 0 2px color-mix(in srgb,var(--violet) 35%,transparent)}
+.vb-slots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.vb-s{border:1px solid var(--line);border-radius:12px;padding:10px 4px;background:var(--bg);color:var(--ink);font:inherit;display:flex;flex-direction:column;align-items:center;gap:2px}
+.vb-s b{font-size:14px}.vb-s small{font-size:11px;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px}
+.vb-s.open{border-color:color-mix(in srgb,#3fb37f 55%,var(--line))}.vb-s.open small{color:#3fb37f}
+.vb-s.blocked{opacity:.55;background:repeating-linear-gradient(135deg,transparent 0 6px,color-mix(in srgb,var(--line) 60%,transparent) 6px 8px)}
+.vb-s.booked{border-color:var(--violet);background:color-mix(in srgb,var(--violet) 18%,var(--bg))}.vb-s.booked small{color:var(--ink);font-weight:600}
 .trk-rx{display:block;font-size:13px;margin-top:4px;color:var(--ink)}
 .ct-sess{display:block!important;padding:0!important}
 .ct-sess-h{display:flex;width:100%;align-items:center;gap:10px;background:none;border:0;color:inherit;text-align:left;padding:14px 16px;font:inherit}
@@ -2160,34 +2170,56 @@ function householdCard(compact){
 const VISIT_EN = 'If you’ve been sick or around anyone who’s sick, please wait a week before visiting. If you’re healthy, we’d still ask you to wear a mask around Xander and wash your hands when you arrive.';
 // Vietnamese wording: have a native speaker in the family read it over before sending.
 const VISIT_VI = 'Nếu bạn đang bị bệnh hoặc vừa tiếp xúc với người bị bệnh, xin vui lòng đợi một tuần rồi hãy đến thăm. Nếu bạn khỏe mạnh, chúng tôi vẫn xin bạn đeo khẩu trang khi ở gần Xander và rửa tay khi đến.';
-function vbRange(x){ return `${new Date(x.start).toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric'})} · ${fmtClock(x.start)}–${fmtClock(x.start + x.mins * 60000)}`; }
-function vbUpcoming(){ const now = Date.now(); return ((trk.visits || {}).slots || []).filter(x => x.start + x.mins * 60000 > now).sort((a, b) => a.start - b.start); }
+// Visit calendar: visiting hours once; every time is open unless blocked. Times use the parents' time zone.
+let vbDay = null;
+function tzParts(ts, tz){ const o = {}; new Intl.DateTimeFormat('en-US', {timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'}).formatToParts(ts).forEach(x => { o[x.type] = x.value; }); return o; }
+function tzOff(ts, tz){ const p = tzParts(ts, tz); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute) - Math.floor(ts / 60000) * 60000; }
+function tzDay(ts, tz){ const p = tzParts(ts, tz); return `${p.year}-${p.month}-${p.day}`; }
+function tzTs(key, minutes, tz){ const [y, m, d] = key.split('-').map(Number), g = Date.UTC(y, m - 1, d, 0, minutes), t = g - tzOff(g, tz); return g - tzOff(t, tz); }
+function vcfg(){ return (trk.visits || {}).cfg || {from: 600, to: 1080, mins: 60, days: 14, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago'}; }
+function vbDays(){ const c = vcfg(), out = []; for(let i = 0; i <= c.days; i++){ const k = tzDay(Date.now() + i * 86400000, c.tz); if(!out.includes(k)) out.push(k); } return out.slice(0, c.days); }
+function vbSlots(key){ const c = vcfg(), out = []; for(let m = c.from; m + c.mins <= c.to; m += c.mins){ const t = tzTs(key, m, c.tz); if(t > Date.now()) out.push(t); } return out; }
+function vbTime(t){ return new Date(t).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', timeZone: vcfg().tz}); }
+function vbDayLabel(key, long){ return new Date(tzTs(key, 720, vcfg().tz)).toLocaleDateString([], long ? {weekday: 'long', month: 'short', day: 'numeric', timeZone: vcfg().tz} : {weekday: 'short', timeZone: vcfg().tz}); }
+function vbRange(t){ return `${vbDayLabel(tzDay(t, vcfg().tz), true)} · ${vbTime(t)}–${vbTime(t + vcfg().mins * 60000)}`; }
+function vbBookings(){ const b = (trk.visits || {}).bookings || {}, now = Date.now(); return Object.entries(b).map(([t, x]) => ({t: Number(t), ...x})).filter(x => x.t + vcfg().mins * 60000 > now).sort((a, z) => a.t - z.t); }
+function hhmm(m){ return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }
 function visitBookingCard(){
-  if(sync.mode !== 'synced') return `<div class="card mt" id="vbook"><h3>📅 Visit booking</h3><p class="small muted">Turn on sync to let family book visits.</p></div>`;
-  if(!trk.on) return `<div class="card mt" id="vbook"><h3>📅 Visit booking</h3><p class="small muted">Family book visits from the tracker link. Make the family tracker link first (Today → Go time, or after birth on Today).</p></div>`;
-  const v = trk.visits || {}, slots = vbUpcoming();
-  return `<div class="card mt" id="vbook"><div class="top"><h3>📅 Visit booking</h3><span class="small muted">${v.open ? 'Open' : 'Closed'}</span></div>
+  if(sync.mode !== 'synced') return `<div class="card mt" id="vbook"><h3>📅 Visit calendar</h3><p class="small muted">Turn on sync to let family book visits.</p></div>`;
+  if(!trk.on) return `<div class="card mt" id="vbook"><h3>📅 Visit calendar</h3><p class="small muted">Family book visits from the tracker link. Make the family tracker link first (Today → Go time, or after birth on Today).</p></div>`;
+  const v = trk.visits || {}, c = vcfg(), blocked = v.blocked || [], bk = v.bookings || {};
+  const days = vbDays().filter(k => vbSlots(k).length);
+  if(!vbDay || !days.includes(vbDay)) vbDay = days[0];
+  const slots = vbDay ? vbSlots(vbDay) : [];
+  const stateOf = t => bk[t] ? 'booked' : blocked.includes(t) ? 'blocked' : 'open';
+  const allBlocked = slots.length && slots.every(t => stateOf(t) !== 'open');
+  return `<div class="card mt" id="vbook"><div class="top"><h3>📅 Visit calendar</h3><span class="small muted">${v.open ? 'Open for booking' : 'Closed'}</span></div>
     <label class="check-row"><input type="checkbox" data-vbopen="1" ${v.open ? 'checked' : ''}> Let family book visits on the tracker page</label>
-    <p class="small muted">They pick an open time, add their name and how many are coming, and confirm they haven’t been sick or around anyone sick and will wear a mask. Only you two see who booked.</p>
-    <div class="lbl mt">Add an open time</div>
-    <div class="row"><input type="date" id="vb-date" aria-label="Date" value="${todayKey()}"><input type="time" id="vb-time" aria-label="Start time" value="14:00"></div>
-    <div class="row"><select id="vb-mins" aria-label="How long">${[[30,'30 min'],[45,'45 min'],[60,'1 hour'],[90,'1½ hours'],[120,'2 hours']].map(([m, t]) => `<option value="${m}" ${m === 60 ? 'selected' : ''}>${t}</option>`).join('')}</select><button class="btn" data-vbadd="1" type="button">Add time</button></div>
-    ${slots.length ? `<ul class="list mt">${slots.map(x => `<li><span class="what">${vbRange(x)}<span>${x.booking ? `<b>${esc(x.booking.name)}</b> · ${x.booking.size} ${x.booking.size === 1 ? 'person' : 'people'}${x.booking.note ? ` · ${esc(x.booking.note)}` : ''} · ✓ health ask` : 'Open'}</span></span>
-      ${x.booking ? `<button class="linkish" data-vbunbook="${esc(x.id)}" type="button">Remove booking</button>` : ''}<button class="x" data-vbdel="${esc(x.id)}" aria-label="Remove this time">×</button></li>`).join('')}</ul>` : `<p class="small muted mt">No open times yet.</p>`}
+    <details class="gsec"><summary><span>Visiting hours: ${vbTime(tzTs(vbDay || tzDay(Date.now(), c.tz), c.from, c.tz))}–${vbTime(tzTs(vbDay || tzDay(Date.now(), c.tz), c.to, c.tz))}, ${c.mins} min visits, next ${c.days} days</span></summary><div class="gbody">
+      <div class="grid2"><div><label class="lbl" for="vc-from">From</label><input id="vc-from" type="time" step="900" value="${hhmm(c.from)}" data-vcfg="from"></div><div><label class="lbl" for="vc-to">Until</label><input id="vc-to" type="time" step="900" value="${hhmm(c.to)}" data-vcfg="to"></div>
+      <div><label class="lbl" for="vc-mins">Each visit</label><select id="vc-mins" data-vcfg="mins">${[30, 45, 60, 90, 120].map(m => `<option value="${m}" ${m === c.mins ? 'selected' : ''}>${m < 60 ? m + ' min' : m === 60 ? '1 hour' : m === 90 ? '1½ hours' : '2 hours'}</option>`).join('')}</select></div>
+      <div><label class="lbl" for="vc-days">Show</label><select id="vc-days" data-vcfg="days">${[7, 14, 21, 30].map(d => `<option value="${d}" ${d === c.days ? 'selected' : ''}>Next ${d} days</option>`).join('')}</select></div></div></div></details>
+    <p class="small muted mt">Tap a time to block it off. Tap again to open it. Family see only open times.</p>
+    <div class="vb-days">${days.map(k => { const sl = vbSlots(k), open = sl.filter(t => stateOf(t) === 'open').length, booked = sl.filter(t => stateOf(t) === 'booked').length, d = Number(k.slice(8));
+      return `<button class="vb-d ${k === vbDay ? 'sel' : ''}" data-vbday="${k}" type="button"><span>${vbDayLabel(k)}</span><b>${d}</b><small>${booked ? `${booked} booked` : open ? `${open} open` : 'blocked'}</small></button>`; }).join('')}</div>
+    ${vbDay ? `<div class="row" style="align-items:center;margin-top:8px"><b style="flex:1">${vbDayLabel(vbDay, true)}</b><button class="linkish" data-vbblockday="${allBlocked ? 'open' : 'block'}" type="button">${allBlocked ? 'Open whole day' : 'Block whole day'}</button></div>
+    <div class="vb-slots">${slots.map(t => { const st = stateOf(t), b = bk[t];
+      return `<button class="vb-s ${st}" data-vbslot="${t}" type="button" aria-label="${vbTime(t)} ${st}"><b>${vbTime(t)}</b><small>${st === 'booked' ? esc(b.name) : st === 'blocked' ? 'Blocked' : 'Open'}</small></button>`; }).join('')}</div>` : `<p class="small muted">No times in the visiting hours.</p>`}
+    ${vbBookings().length ? `<div class="lbl mt">Booked visits</div><ul class="list">${vbBookings().map(x => `<li><span class="what">${esc(x.name)} · ${x.size} ${x.size === 1 ? 'person' : 'people'}<span>${vbRange(x.t)}${x.note ? ` · ${esc(x.note)}` : ''} · ✓ health ask</span></span><button class="linkish" data-vbunbook="${x.t}" type="button">Remove</button></li>`).join('')}</ul>` : ''}
     ${v.open ? `<button class="btn ghost mt" data-trkshare="1" type="button" style="width:100%">Send the booking link (same as the tracker)</button>` : ''}</div>`;
 }
 function visitsSoonCard(){
   if(!trk.on) return '';
-  const soon = vbUpcoming().filter(x => x.booking && x.start - Date.now() < 36 * HOUR);
+  const soon = vbBookings().filter(x => x.t - Date.now() < 36 * HOUR);
   if(!soon.length) return '';
-  return `<div class="card mt"><div class="top"><h3>📅 Visits coming up</h3><button class="linkish" data-govb="1" type="button">All visits</button></div><ul class="list">${soon.map(x => `<li><span class="what">${esc(x.booking.name)} · ${x.booking.size} ${x.booking.size === 1 ? 'person' : 'people'}<span>${vbRange(x)}${x.booking.note ? ` · ${esc(x.booking.note)}` : ''}</span></span></li>`).join('')}</ul></div>`;
+  return `<div class="card mt"><div class="top"><h3>📅 Visits coming up</h3><button class="linkish" data-govb="1" type="button">Calendar</button></div><ul class="list">${soon.map(x => `<li><span class="what">${esc(x.name)} · ${x.size} ${x.size === 1 ? 'person' : 'people'}<span>${vbRange(x.t)}${x.note ? ` · ${esc(x.note)}` : ''}</span></span></li>`).join('')}</ul></div>`;
 }
 function notifyBookings(){
   try{
-    const seen = new Set(JSON.parse(lsGet('for-two-vbseen') || '[]'));
-    const fresh = vbUpcoming().filter(x => x.booking && !seen.has(x.id + x.booking.at));
-    if(!seen.size && !lsGet('for-two-vbseen')){ lsSet('for-two-vbseen', JSON.stringify(fresh.map(x => x.id + x.booking.at))); return; }
-    fresh.forEach(x => { notify(`📅 ${x.booking.name} booked a visit`, vbRange(x), 'vb-' + x.id); seen.add(x.id + x.booking.at); });
+    const had = lsGet('for-two-vbseen'), seen = new Set(JSON.parse(had || '[]'));
+    const fresh = vbBookings().filter(x => !seen.has(x.t + ':' + x.at));
+    if(!had){ lsSet('for-two-vbseen', JSON.stringify(fresh.map(x => x.t + ':' + x.at))); return; }
+    fresh.forEach(x => { notify(`📅 ${x.name} booked a visit`, vbRange(x.t), 'vb-' + x.t); seen.add(x.t + ':' + x.at); });
     if(fresh.length) lsSet('for-two-vbseen', JSON.stringify([...seen].slice(-200)));
   }catch(e){}
 }
@@ -3805,23 +3837,26 @@ $('#app').addEventListener('click', async e => {
   if(ds.trkphotox){ trkDraft = val('trk-text'); trkPhoto = null; render(); return; }
   if(ds.trkdel){ if(!confirm('Delete this update from the tracker?')) return; try{ await trackApi({action:'delpost', id: ds.trkdel}); render(); }catch(e){ toast('Couldn’t delete. Try again.'); } return; }
   if(ds.trkalbum){ try{ await trackApi({action:'album', url: val('trk-album')}); render(); toast(trk.album ? 'Album link added' : 'Album link removed'); }catch(e){ toast(e.message || 'Couldn’t save the link'); } return; }
-  if(ds.vbadd){
-    const d = val('vb-date'), tm = val('vb-time'); if(!d || !tm){ toast('Pick a date and time'); return; }
-    const start = new Date(`${d}T${tm}`).getTime();
-    try{ await trackApi({action:'addslot', start, mins: Number(val('vb-mins')) || 60}); render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); toast('Time added'); }
-    catch(e){ toast(e.message || 'Couldn’t add that time'); }
+  if(ds.vbday){ vbDay = ds.vbday; render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); return; }
+  if(ds.vbslot){
+    const t = Number(ds.vbslot), v = trk.visits || {}, b = (v.bookings || {})[t];
+    try{
+      if(b){ if(!confirm(`${b.name} booked ${vbTime(t)}. Remove their booking? Let them know.`)) return; await trackApi({action:'unbook', slot: t}); }
+      else await trackApi({action:'block', start: t, on: !(v.blocked || []).includes(t)});
+      render(); document.getElementById('vbook')?.scrollIntoView({block:'start'});
+    }catch(e){ toast('Couldn’t change that time. Check your connection.'); }
     return;
   }
-  if(ds.vbdel){
-    const x = vbUpcoming().find(s => s.id === ds.vbdel);
-    if(x && x.booking && !confirm(`${x.booking.name} booked this time. Remove it anyway? Let them know you’ve canceled.`)) return;
-    try{ await trackApi({action:'delslot', slot: ds.vbdel}); render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); }catch(e){ toast('Couldn’t remove. Try again.'); }
+  if(ds.vbblockday){
+    const v = trk.visits || {}, bk = v.bookings || {}, starts = vbSlots(vbDay).filter(t => !bk[t]);
+    try{ await trackApi({action:'block', starts, on: ds.vbblockday === 'block'}); render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); toast(ds.vbblockday === 'block' ? 'Day blocked' : 'Day opened'); }
+    catch(e){ toast('Couldn’t change that day. Try again.'); }
     return;
   }
   if(ds.vbunbook){
-    const x = vbUpcoming().find(s => s.id === ds.vbunbook);
-    if(!confirm(`Remove ${x && x.booking ? x.booking.name + '’s' : 'this'} booking? The time opens up again. Let them know.`)) return;
-    try{ await trackApi({action:'unbook', slot: ds.vbunbook}); render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); }catch(e){ toast('Couldn’t remove. Try again.'); }
+    const x = vbBookings().find(b => b.t === Number(ds.vbunbook));
+    if(!confirm(`Remove ${x ? x.name + '’s' : 'this'} booking? The time opens up again. Let them know.`)) return;
+    try{ await trackApi({action:'unbook', slot: Number(ds.vbunbook)}); render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); }catch(e){ toast('Couldn’t remove. Try again.'); }
     return;
   }
   if(ds.govb){ tab = 'more'; hospOpen = false; growOpen = false; openGuide = null; bookOpen = false; render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); return; }
@@ -4231,6 +4266,14 @@ $('#app').addEventListener('change', async e => {
     try{ const data = await compressImage(file, 1080, 0.7), pid = 'p-' + uid(); await savePhoto(pid, data); memPhoto = pid; render();
       const f = (id, v) => { const e = document.getElementById(id); if(e) e.value = v; }; f('mm-date', keep.d); f('mm-title', keep.t); f('mm-text', keep.x); toast('Photo added'); }
     catch(err){ toast('Couldn’t use that photo. Try another.'); }
+    return;
+  }
+  if(ds.vcfg){
+    const c = vcfg(), body = {action:'visitcfg', tz: Intl.DateTimeFormat().resolvedOptions().timeZone || c.tz};
+    if(ds.vcfg === 'from' || ds.vcfg === 'to'){ const [h, m] = (el.value || '').split(':').map(Number); if(isNaN(h)) return; body[ds.vcfg] = h * 60 + (m || 0); }
+    else body[ds.vcfg] = Number(el.value);
+    try{ await trackApi(body); render(); document.getElementById('vbook')?.scrollIntoView({block:'start'}); toast('Visiting hours saved'); }
+    catch(e){ toast(e.message || 'Couldn’t save that'); render(); }
     return;
   }
   if(ds.vbopen){

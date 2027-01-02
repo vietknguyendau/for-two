@@ -142,35 +142,48 @@ test('tracker reactions: token needed, one per device, anonymous', async () => {
   assert.equal(await db.hgetall('ft:trackreact'), null);
 });
 
-test('visit booking: parents set times, one booking per slot, names only for parents', async () => {
+function tzOff(ts, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(ts).map(x => [x.type, x.value]));
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute) - Math.floor(ts / 60000) * 60000;
+}
+function slotAt(daysAhead, minutes, tz = 'America/Chicago') {
+  const d = new Date(Date.now() + daysAhead * 86400000);
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d).map(x => [x.type, x.value]));
+  const guess = Date.UTC(+p.year, +p.month - 1, +p.day, 0, minutes);
+  let ts = guess - tzOff(guess, tz); const o2 = tzOff(ts, tz); if (guess - o2 !== ts) ts = guess - o2; return ts;
+}
+test('visit calendar: open within visiting hours unless blocked, one booking per time, names only for parents', async () => {
   const P = (b) => call(track, { method: 'POST', pin: PIN, body: b, ip: '5.5.5.1' });
   const t = (await P({ action: 'new', mom: 'C', baby: 'X' })).body.token;
-  const start = Date.now() + 86400000;
-  let r = await P({ action: 'addslot', start, mins: 60 });
-  const slot = r.body.visits.slots[0].id;
-  assert.equal((await P({ action: 'addslot', start: start + 30 * 60000, mins: 60 })).status, 409, 'overlapping time refused');
+  let r = await P({ action: 'visitcfg', from: 600, to: 1080, mins: 60, days: 14, tz: 'America/Chicago' });
+  assert.deepEqual(r.body.visits.cfg, { from: 600, to: 1080, mins: 60, days: 14, tz: 'America/Chicago' });
+  assert.equal((await P({ action: 'visitcfg', mins: 17 })).status, 400);
+  const ten = slotAt(2, 600), eleven = slotAt(2, 660), late = slotAt(2, 1050), off = slotAt(2, 630);
   const F = (b, ip = '5.5.5.2') => call(track, { method: 'POST', body: { t, ...b }, ip });
-  const book = { action: 'book', slot, name: 'Grandma', size: 2, note: 'Bringing soup', healthy: true, device: 'famdevice1' };
+  const book = { action: 'book', slot: ten, name: 'Grandma', size: 2, note: 'Bringing soup', healthy: true, device: 'famdevice1' };
   assert.equal((await F(book)).status, 409, 'closed until Christina opens booking');
   await P({ action: 'visitopen', open: true });
+  assert.equal((await F({ ...book, slot: late })).status, 409, 'visit would run past visiting hours');
+  assert.equal((await F({ ...book, slot: off })).status, 409, 'not on a slot boundary');
+  assert.equal((await F({ ...book, slot: slotAt(20, 600) })).status, 409, 'too far ahead');
+  await P({ action: 'block', start: eleven });
+  assert.equal((await F({ ...book, slot: eleven })).status, 409, 'blocked time refused');
   assert.equal((await F({ ...book, healthy: false })).status, 400, 'health ask required');
-  assert.equal((await F({ ...book, t: 'n'.repeat(24) })).status, 404);
   assert.equal((await F(book)).status, 200);
   assert.equal((await F({ ...book, name: 'Aunt Kim', device: 'famdevice2' }, '5.5.5.3')).status, 409, 'no double booking');
-  const pub = await call(track, { query: { t } });
-  assert.equal(pub.body.visits.slots[0].taken, true);
-  assert.ok(!JSON.stringify(pub.body).includes('Grandma'), 'family never see who booked');
-  const mine = await P({ action: 'get' });
-  assert.equal(mine.body.visits.slots[0].booking.name, 'Grandma');
-  assert.equal(mine.body.visits.slots[0].booking.size, 2);
-  await F({ action: 'cancelbook', slot, device: 'famdevice2' }, '5.5.5.3');
-  assert.equal((await call(track, { query: { t } })).body.visits.slots[0].taken, true, 'only the booker can cancel');
-  await F({ action: 'cancelbook', slot, device: 'famdevice1' });
-  assert.equal((await call(track, { query: { t } })).body.visits.slots[0].taken, false);
-  await F(book); await P({ action: 'unbook', slot });
-  assert.equal((await call(track, { query: { t } })).body.visits.slots[0].taken, false, 'parents can remove a booking');
-  await P({ action: 'delslot', slot });
-  assert.equal((await call(track, { query: { t } })).body.visits.slots.length, 0);
+  const pub = (await call(track, { query: { t } })).body.visits;
+  assert.deepEqual(pub.taken, [ten]); assert.deepEqual(pub.blocked, [eleven]);
+  assert.ok(!JSON.stringify(pub).includes('Grandma'), 'family never see who booked');
+  const mine = (await P({ action: 'get' })).body.visits;
+  assert.equal(mine.bookings[ten].name, 'Grandma'); assert.equal(mine.bookings[ten].size, 2);
+  await P({ action: 'block', starts: [eleven], on: false });
+  assert.equal((await F({ ...book, slot: eleven, device: 'famdevice2', name: 'Aunt Kim' }, '5.5.5.3')).status, 200, 'unblocked time can be booked');
+  await F({ action: 'cancelbook', slot: ten, device: 'famdevice2' }, '5.5.5.3');
+  assert.ok((await call(track, { query: { t } })).body.visits.taken.includes(ten), 'only the booker can cancel');
+  await F({ action: 'cancelbook', slot: ten, device: 'famdevice1' });
+  assert.ok(!(await call(track, { query: { t } })).body.visits.taken.includes(ten));
+  await P({ action: 'unbook', slot: eleven });
+  assert.deepEqual((await call(track, { query: { t } })).body.visits.taken, [], 'parents can remove a booking');
   await P({ action: 'off' });
   assert.equal(await db.hgetall('ft:trackvisit'), null);
 });
